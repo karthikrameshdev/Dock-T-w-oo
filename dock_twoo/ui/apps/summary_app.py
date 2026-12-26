@@ -60,6 +60,7 @@ class SummaryAppWidget(BaseAttachedApp):
     def _button(self, text: str, callback, role: Optional[str] = None) -> QPushButton:
         btn = QPushButton(text, self)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setMinimumWidth(0)
         btn.setMinimumHeight(38)
         if role:
             btn.setProperty('role', role)
@@ -172,6 +173,8 @@ class SummaryAppWidget(BaseAttachedApp):
         self.browser = QTextBrowser(self)
         self.browser.setAccessibleName('Unified work summary')
         self.browser.setOpenExternalLinks(False)
+        self.browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.browser.setMinimumWidth(0)
         self.browser.setMinimumHeight(200)
         layout.addWidget(self.browser, 1)
 

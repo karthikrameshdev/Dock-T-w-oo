@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Optional
-from PySide6.QtCore import SIGNAL, Qt, Signal
+from PySide6.QtCore import QEvent, SIGNAL, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from dock_twoo.config import DockConfig
 from dock_twoo.icons import IconManager
@@ -23,6 +23,42 @@ DESCRIPTIONS = {
     'activity': 'Follow every request and response.',
     'brain': 'Your desktop assistant.',
 }
+
+
+class VerticalOnlyScrollArea(QScrollArea):
+    """Scroll area that scrolls strictly top-to-bottom and locks inner widget width to the viewport."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.viewport().installEventFilter(self)
+
+    def _clamp_widget_width(self) -> None:
+        inner = self.widget()
+        vp = self.viewport()
+        if inner is not None and vp is not None:
+            w = vp.width()
+            if w > 0:
+                inner.setMinimumWidth(0)
+                inner.setMaximumWidth(w)
+
+    def setWidget(self, widget: QWidget) -> None:
+        if widget is not None:
+            widget.setMinimumWidth(0)
+        super().setWidget(widget)
+        self._clamp_widget_width()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._clamp_widget_width()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.viewport() and event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest):
+            self._clamp_widget_width()
+        return super().eventFilter(watched, event)
 
 
 class BaseAttachedApp(QWidget):
@@ -91,16 +127,13 @@ class BaseAttachedApp(QWidget):
 
         self.content_widget = QWidget(self)
         self.content_widget.setObjectName('workspaceContent')
+        self.content_widget.setMinimumWidth(0)
         self.content_layout = QVBoxLayout(self.content_widget)
         self.content_layout.setContentsMargins(0, 0, 0, 0)
         self.content_layout.setSpacing(12)
-        # A short display must scroll the content instead of expanding the entire
-        # attached window past its available geometry. Normal-height pages fill
-        # the viewport; their existing list/editor scroll areas remain unchanged.
-        self.content_scroll = QScrollArea(self)
-        self.content_scroll.setWidgetResizable(True)
-        self.content_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Strictly top-to-bottom scrolling only: lock content_widget width to the
+        # viewport width so child controls never overflow or clip off the right edge.
+        self.content_scroll = VerticalOnlyScrollArea(self)
         self.content_scroll.setWidget(self.content_widget)
         self.main_layout.addWidget(self.content_scroll, 1)
 

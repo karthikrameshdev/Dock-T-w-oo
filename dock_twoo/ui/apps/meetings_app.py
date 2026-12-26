@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 from dock_twoo.brain.voice_intelligence import SUPPORTED_LANGUAGES, get_voice_translator
 from dock_twoo.meetings import PLATFORMS, MeetingStore, detect_platform_and_url
 from dock_twoo.scheduler import REPEATS
-from dock_twoo.ui.apps.base_app import BaseAttachedApp
+from dock_twoo.ui.apps.base_app import BaseAttachedApp, VerticalOnlyScrollArea
 from dock_twoo.ui.workspace import CurrentPageStack
 
 
@@ -133,6 +133,7 @@ class MeetingsAppWidget(BaseAttachedApp):
     def _button(self, text: str, callback, role: Optional[str] = None) -> QPushButton:
         btn = QPushButton(text, self)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setMinimumWidth(0)
         btn.setMinimumHeight(38)
         if role:
             btn.setProperty('role', role)
@@ -163,7 +164,7 @@ class MeetingsAppWidget(BaseAttachedApp):
         hub_row = QHBoxLayout()
         hub_row.setSpacing(8)
         self.connectors_btn = self._button('Connect Apps', self.show_connectors)
-        self.live_voice_btn = self._button('Live Voice & Translate', self.show_live_voice)
+        self.live_voice_btn = self._button('Live Translate', self.show_live_voice)
         hub_row.addWidget(self.connectors_btn, 1)
         hub_row.addWidget(self.live_voice_btn, 1)
         layout.addLayout(hub_row)
@@ -290,9 +291,7 @@ class MeetingsAppWidget(BaseAttachedApp):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll = VerticalOnlyScrollArea(self)
         form_widget = QWidget(self)
         fields = QVBoxLayout(form_widget)
         fields.setContentsMargins(0, 0, 4, 0)
@@ -384,7 +383,7 @@ class MeetingsAppWidget(BaseAttachedApp):
         self.agenda_input.setMinimumHeight(90)
         fields.addWidget(self.agenda_input)
 
-        self.ed_multivoice = QCheckBox('Enable multi-voice speaker recognition for this meeting', self)
+        self.ed_multivoice = QCheckBox('Multi-voice speaker recognition', self)
         self.ed_multivoice.setChecked(True)
         fields.addWidget(self.ed_multivoice)
 
@@ -413,9 +412,7 @@ class MeetingsAppWidget(BaseAttachedApp):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll = VerticalOnlyScrollArea(self)
         body = QWidget(self)
         self.connectors_body_lay = QVBoxLayout(body)
         self.connectors_body_lay.setContentsMargins(0, 0, 4, 0)
@@ -480,12 +477,12 @@ class MeetingsAppWidget(BaseAttachedApp):
         self.live_trans_chk.toggled.connect(self._apply_live_voice_settings)
         c_lay.addWidget(self.live_trans_chk)
 
-        self.live_mv_chk = QCheckBox('Multi-Voice Speaker Recognition & Voice Mapping', ctrl)
+        self.live_mv_chk = QCheckBox('Multi-Voice Speaker Recognition', ctrl)
         self.live_mv_chk.setChecked(True)
         self.live_mv_chk.toggled.connect(self._apply_live_voice_settings)
         c_lay.addWidget(self.live_mv_chk)
 
-        self.live_speak_chk = QCheckBox('Speak Translated Audio Aloud (Per-Speaker Voices)', ctrl)
+        self.live_speak_chk = QCheckBox('Speak Translations Aloud', ctrl)
         self.live_speak_chk.setChecked(True)
         self.live_speak_chk.toggled.connect(self._apply_live_voice_settings)
         c_lay.addWidget(self.live_speak_chk)

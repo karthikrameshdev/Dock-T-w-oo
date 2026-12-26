@@ -405,8 +405,20 @@ class AgentChromiumWindow(QWidget):
             self.detach_tab(tid)
 
 
+def _breakable_text(value: str) -> str:
+    """Allow long domains, emails, and URLs to wrap cleanly inside narrow cards."""
+    text = str(value or "")
+    for ch in ("@", "/", ".", "-", "_"):
+        text = text.replace(ch, ch + "\u200b")
+    return text
+
+
 class BrowserAppWidget(BaseAttachedApp):
-    """Dock drawer for the In-App Open-Source Chromium Browser & Vault Session Hub."""
+    """Dock drawer for the In-App Open-Source Chromium Browser & Vault Session Hub.
+
+    Scrolls strictly top-to-bottom via `BaseAttachedApp.content_scroll` with zero
+    horizontal overflow, zero nested scrollboxes, and fixed-width responsive cards.
+    """
 
     def __init__(self, config, parent: Optional[QWidget] = None):
         super().__init__("browser", "Chromium Browser", config, parent)
@@ -434,72 +446,137 @@ class BrowserAppWidget(BaseAttachedApp):
         super().hideEvent(event)
         self.timer.stop()
 
-    def _button(self, text: str, callback, role: Optional[str] = None) -> QPushButton:
+    def _button(
+        self,
+        text: str,
+        callback,
+        role: Optional[str] = None,
+        *,
+        height: int = 38,
+        compact: bool = False,
+    ) -> QPushButton:
         btn = QPushButton(text, self)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setMinimumHeight(38)
+        btn.setMinimumWidth(0)
+        btn.setMinimumHeight(height)
+        btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if compact:
+            btn.setStyleSheet("padding: 6px 8px;")
         if role:
             btn.setProperty("role", role)
         btn.clicked.connect(callback)
         return btn
 
+    def _wrapped_label(self, text: str, parent: QWidget, *, role: Optional[str] = None, bold: bool = False) -> QLabel:
+        lbl = QLabel(text, parent)
+        lbl.setTextFormat(Qt.TextFormat.PlainText)
+        lbl.setWordWrap(True)
+        lbl.setMinimumWidth(0)
+        lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        if role:
+            lbl.setProperty("role", role)
+        if bold:
+            f = lbl.font()
+            f.setBold(True)
+            lbl.setFont(f)
+        return lbl
+
+    @staticmethod
+    def _clear_layout(layout: QVBoxLayout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
     def _build_ui(self) -> None:
         info = chromium_engine_info(self.config.get_storage_path())
 
-        # Engine status card
-        engine_card = QFrame(self)
-        engine_card.setProperty("role", "card")
-        el = QVBoxLayout(engine_card)
-        el.setContentsMargins(12, 10, 12, 10)
-        el.setSpacing(5)
+        # 1. Engine Status & Primary Actions Card
+        self.engine_card = QFrame(self)
+        self.engine_card.setProperty("role", "card")
+        self.engine_card.setMinimumWidth(0)
+        el = QVBoxLayout(self.engine_card)
+        el.setContentsMargins(14, 12, 14, 12)
+        el.setSpacing(8)
 
-        title = QLabel(f"Open-Source Chromium {info.get('chromium_version', '')}", engine_card)
-        f = title.font()
-        f.setBold(True)
-        title.setFont(f)
-        el.addWidget(title)
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(8)
+        ver = info.get("chromium_version", "Embedded")
+        title = self._wrapped_label(f"Chromium {ver}", self.engine_card, bold=True)
+        badge = QLabel("● Ready", self.engine_card)
+        badge.setProperty("role", "success")
+        badge.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        hdr_row.addWidget(title, 1)
+        hdr_row.addWidget(badge, 0)
+        el.addLayout(hdr_row)
 
-        sub = QLabel(
-            "Agent-optimized persistent browser · Shared logged-in cookies · Encrypted Vault auto-login",
-            engine_card,
+        sub = self._wrapped_label(
+            "Persistent logged-in cookies · Encrypted Vault auto-login",
+            self.engine_card,
+            role="muted",
         )
-        sub.setProperty("role", "muted")
-        sub.setWordWrap(True)
         el.addWidget(sub)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-        self.open_browser_btn = self._button("Open Chromium Window", self._open_full_window, "primary")
-        self.open_workflows_btn = self._button("⚡ Workflow Designer", self._open_workflow_designer)
-        btn_row.addWidget(self.open_browser_btn, 1)
-        btn_row.addWidget(self.open_workflows_btn, 1)
-        el.addLayout(btn_row)
-        self.content_layout.addWidget(engine_card)
+        # Primary full-width launch button (never cramped or clipped)
+        self.open_browser_btn = self._button(
+            "Open Chromium Window",
+            self._open_full_window,
+            "primary",
+            height=40,
+        )
+        el.addWidget(self.open_browser_btn)
 
-        # Quick Navigate or Deep Research Input
-        nav_card = QFrame(self)
-        nav_card.setProperty("role", "card")
-        nl = QVBoxLayout(nav_card)
-        nl.setContentsMargins(12, 10, 12, 10)
+        # Balanced compact secondary row
+        sec_row = QHBoxLayout()
+        sec_row.setSpacing(8)
+        self.open_workflows_btn = self._button(
+            "⚡ Workflows",
+            self._open_workflow_designer,
+            height=36,
+            compact=True,
+        )
+        self.open_workflows_btn.setToolTip("Open Visual Workflow Designer in Chromium")
+        self.add_login_btn = self._button(
+            "+ Save Login",
+            self._add_vault_login,
+            height=36,
+            compact=True,
+        )
+        self.add_login_btn.setToolTip("Save site credentials to encrypted Vault")
+        sec_row.addWidget(self.open_workflows_btn, 1)
+        sec_row.addWidget(self.add_login_btn, 1)
+        el.addLayout(sec_row)
+        self.content_layout.addWidget(self.engine_card)
+
+        # 2. Navigate or Deep Research Card
+        self.nav_card = QFrame(self)
+        self.nav_card.setProperty("role", "card")
+        self.nav_card.setMinimumWidth(0)
+        nl = QVBoxLayout(self.nav_card)
+        nl.setContentsMargins(14, 12, 14, 12)
         nl.setSpacing(8)
 
-        lbl = QLabel("OPEN SITE OR DEEP RESEARCH", nav_card)
-        lbl.setProperty("role", "section")
-        nl.addWidget(lbl)
+        nl.addWidget(self._wrapped_label("OPEN SITE OR DEEP RESEARCH", self.nav_card, role="section"))
 
-        self.url_input = QLineEdit(nav_card)
-        self.url_input.setPlaceholderText("URL (https://medium.com, VPN URL) or research topic…")
+        self.url_input = QLineEdit(self.nav_card)
+        self.url_input.setPlaceholderText("Enter URL or research topic…")
+        self.url_input.setClearButtonEnabled(True)
+        self.url_input.setMinimumWidth(0)
         self.url_input.setMinimumHeight(38)
+        self.url_input.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.url_input.returnPressed.connect(self._launch_url)
         nl.addWidget(self.url_input)
 
         act_row = QHBoxLayout()
         act_row.setSpacing(8)
-        act_row.addWidget(self._button("Launch & Login", self._launch_url, "primary"), 1)
-        act_row.addWidget(self._button("🔍 Deep Research", self._run_quick_research), 1)
+        self.launch_btn = self._button("Launch Site", self._launch_url, "primary", height=38, compact=True)
+        self.research_btn = self._button("Deep Research", self._run_quick_research, height=38, compact=True)
+        act_row.addWidget(self.launch_btn, 1)
+        act_row.addWidget(self.research_btn, 1)
         nl.addLayout(act_row)
 
-        # Quick platform shortcuts
         quick_row = QHBoxLayout()
         quick_row.setSpacing(6)
         for label, target in (
@@ -507,43 +584,121 @@ class BrowserAppWidget(BaseAttachedApp):
             ("Medium", "https://medium.com"),
             ("YouTube", "https://www.youtube.com"),
         ):
-            b = self._button(label, lambda _=False, u=target: self._open_target(u))
-            b.setMinimumHeight(32)
+            b = self._button(label, lambda _=False, u=target: self._open_target(u), height=32, compact=True)
             quick_row.addWidget(b, 1)
         nl.addLayout(quick_row)
-        self.content_layout.addWidget(nav_card)
+        self.content_layout.addWidget(self.nav_card)
 
-        # Saved Vault Auto-Login Sites
+        # 3. Saved Vault Auto-Login Sites (full-width vertical cards — zero horizontal scroll)
         vault_hdr = QHBoxLayout()
-        vh_lbl = QLabel("VAULT AUTO-LOGIN SITES", self)
-        vh_lbl.setProperty("role", "section")
+        vault_hdr.setSpacing(8)
+        vh_lbl = self._wrapped_label("VAULT AUTO-LOGIN SITES", self, role="section")
+        self.vault_count_lbl = QLabel("0 saved", self)
+        self.vault_count_lbl.setProperty("role", "muted")
+        self.vault_count_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         vault_hdr.addWidget(vh_lbl, 1)
-        add_cred_btn = self._button("+ Add Site Login", self._add_vault_login)
-        add_cred_btn.setMinimumHeight(30)
-        vault_hdr.addWidget(add_cred_btn)
+        vault_hdr.addWidget(self.vault_count_lbl, 0)
         self.content_layout.addLayout(vault_hdr)
 
-        self.vault_sites_list = QListWidget(self)
-        self.vault_sites_list.setFrameShape(QFrame.Shape.NoFrame)
-        self.vault_sites_list.setMaximumHeight(140)
-        self.vault_sites_list.itemDoubleClicked.connect(self._open_selected_vault_site)
-        self.content_layout.addWidget(self.vault_sites_list)
+        self.vault_sites_host = QWidget(self)
+        self.vault_sites_host.setMinimumWidth(0)
+        self.vault_sites_layout = QVBoxLayout(self.vault_sites_host)
+        self.vault_sites_layout.setContentsMargins(0, 0, 0, 0)
+        self.vault_sites_layout.setSpacing(8)
+        self.content_layout.addWidget(self.vault_sites_host)
 
-        # Recent Agent & User Visits
-        rec_lbl = QLabel("RECENT CHROMIUM & AGENT ACTIVITY", self)
-        rec_lbl.setProperty("role", "section")
-        self.content_layout.addWidget(rec_lbl)
+        # 4. Recent Chromium & Agent Activity (full-width vertical cards — zero horizontal scroll)
+        self.content_layout.addWidget(
+            self._wrapped_label("RECENT CHROMIUM & AGENT ACTIVITY", self, role="section")
+        )
+        self.visits_host = QWidget(self)
+        self.visits_host.setMinimumWidth(0)
+        self.visits_layout = QVBoxLayout(self.visits_host)
+        self.visits_layout.setContentsMargins(0, 0, 0, 0)
+        self.visits_layout.setSpacing(8)
+        self.content_layout.addWidget(self.visits_host)
 
-        self.visits_list = QListWidget(self)
-        self.visits_list.setFrameShape(QFrame.Shape.NoFrame)
-        self.visits_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.visits_list.itemDoubleClicked.connect(self._open_selected_visit)
-        self.content_layout.addWidget(self.visits_list, 1)
+        self.content_layout.addStretch(1)
 
-        self.status_hint = QLabel("Log in once in Chromium; agents & scheduled workflows reuse the session automatically.", self)
-        self.status_hint.setProperty("role", "muted")
-        self.status_hint.setWordWrap(True)
+        self.status_hint = self._wrapped_label(
+            "Log in once in Chromium; agents and scheduled workflows reuse the session automatically.",
+            self,
+            role="muted",
+        )
         self.content_layout.addWidget(self.status_hint)
+
+    def _build_vault_site_card(self, site: Dict[str, Any]) -> QFrame:
+        card = QFrame(self.vault_sites_host)
+        card.setProperty("role", "card")
+        card.setMinimumWidth(0)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(6)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        raw_title = site.get("title") or site.get("domain") or "Saved Login"
+        title_lbl = self._wrapped_label(_breakable_text(raw_title), card, bold=True)
+        auto_on = bool(site.get("auto_login", True))
+        mode_lbl = QLabel("Auto-Login" if auto_on else "Manual", card)
+        mode_lbl.setProperty("role", "success" if auto_on else "muted")
+        mode_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        top.addWidget(title_lbl, 1)
+        top.addWidget(mode_lbl, 0)
+        lay.addLayout(top)
+
+        meta_parts = [p for p in (site.get("domain"), site.get("username")) if p]
+        if meta_parts:
+            meta_lbl = self._wrapped_label(_breakable_text(" · ".join(meta_parts)), card, role="muted")
+            lay.addWidget(meta_lbl)
+
+        target_url = site.get("url") or (f"https://{site['domain']}" if site.get("domain") else "")
+        if target_url:
+            open_btn = self._button(
+                "Open & Sign In",
+                lambda _=False, u=target_url: self._open_target(u),
+                height=32,
+                compact=True,
+            )
+            lay.addWidget(open_btn)
+        return card
+
+    def _build_visit_card(self, visit: Dict[str, Any]) -> QFrame:
+        card = QFrame(self.visits_host)
+        card.setProperty("role", "card")
+        card.setMinimumWidth(0)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 9, 12, 9)
+        lay.setSpacing(5)
+
+        label = visit.get("title") or visit.get("domain") or visit.get("url") or "Visited Page"
+        lay.addWidget(self._wrapped_label(_breakable_text(label[:120]), card, bold=True))
+
+        actor = visit.get("actor", "agent")
+        auth_txt = "Authenticated" if visit.get("authenticated") else "Session"
+        domain = visit.get("domain") or ""
+        meta = " · ".join(p for p in (actor, domain, auth_txt) if p)
+        lay.addWidget(self._wrapped_label(_breakable_text(meta), card, role="muted"))
+
+        url = visit.get("url") or ""
+        if url:
+            btn = self._button(
+                "Open in Chromium",
+                lambda _=False, u=url: self._open_target(u),
+                height=30,
+                compact=True,
+            )
+            lay.addWidget(btn)
+        return card
+
+    def _build_empty_card(self, parent_host: QWidget, message: str) -> QFrame:
+        card = QFrame(parent_host)
+        card.setProperty("role", "subtle")
+        card.setMinimumWidth(0)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.addWidget(self._wrapped_label(message, card, role="muted"))
+        return card
 
     def _open_full_window(self) -> None:
         self.browser_mgr.show_browser_window(url="https://www.google.com")
@@ -594,52 +749,35 @@ class BrowserAppWidget(BaseAttachedApp):
             except Exception as exc:
                 self.status_hint.setText(f"Error: {exc}")
 
-    def _open_selected_vault_site(self, item: QListWidgetItem) -> None:
-        data = item.data(Qt.ItemDataRole.UserRole) or {}
-        if data.get("url"):
-            self.browser_mgr.show_browser_window(url=data["url"])
-
-    def _open_selected_visit(self, item: QListWidgetItem) -> None:
-        data = item.data(Qt.ItemDataRole.UserRole) or {}
-        if data.get("url"):
-            self.browser_mgr.show_browser_window(url=data["url"])
-
     def refresh(self) -> None:
         from dock_twoo.browser import BrowserHistoryStore, BrowserVaultBridge
 
         storage_root = self.config.get_storage_path()
         sites = BrowserVaultBridge(vault_dir=storage_root / "vault").list_saved_sites()
-        visits = BrowserHistoryStore(storage_root / "browser").recent_visits(12)
+        visits = BrowserHistoryStore(storage_root / "browser").recent_visits(10)
         sig = repr((sites, visits))
         if sig == self._signature:
             return
         self._signature = sig
 
-        self.vault_sites_list.clear()
+        self.vault_count_lbl.setText(f"{len(sites)} saved")
+        self._clear_layout(self.vault_sites_layout)
         if not sites:
-            empty = QListWidgetItem("No web logins saved in Vault yet")
-            empty.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.vault_sites_list.addItem(empty)
+            self.vault_sites_layout.addWidget(
+                self._build_empty_card(
+                    self.vault_sites_host,
+                    "No web logins saved in Vault yet. Click '+ Save Login' or sign into any site in Chromium.",
+                )
+            )
         else:
             for s in sites:
-                auto_tag = "Auto-Login" if s.get("auto_login") else "Manual"
-                user_part = f" · {s['username']}" if s.get("username") else ""
-                it = QListWidgetItem(f"🔐 {s['title']} ({s['domain']}{user_part}) · {auto_tag}")
-                it.setData(Qt.ItemDataRole.UserRole, s)
-                it.setToolTip("Double-click to open in Chromium")
-                self.vault_sites_list.addItem(it)
+                self.vault_sites_layout.addWidget(self._build_vault_site_card(s))
 
-        self.visits_list.clear()
+        self._clear_layout(self.visits_layout)
         if not visits:
-            empty_v = QListWidgetItem("No Chromium visits recorded yet")
-            empty_v.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.visits_list.addItem(empty_v)
+            self.visits_layout.addWidget(
+                self._build_empty_card(self.visits_host, "No Chromium visits recorded yet.")
+            )
         else:
             for v in visits:
-                actor = v.get("actor", "agent")
-                auth_icon = "🟢" if v.get("authenticated") else "🟡"
-                label = v.get("title") or v.get("domain") or v.get("url")
-                it = QListWidgetItem(f"{auth_icon} [{actor}] {label[:54]}")
-                it.setData(Qt.ItemDataRole.UserRole, v)
-                it.setToolTip(v.get("url", ""))
-                self.visits_list.addItem(it)
+                self.visits_layout.addWidget(self._build_visit_card(v))

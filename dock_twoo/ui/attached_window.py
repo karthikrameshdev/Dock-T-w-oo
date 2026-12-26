@@ -30,7 +30,7 @@ from dock_twoo.ui.apps import (
     VaultAppWidget,
 )
 from dock_twoo.ui.theme import paint_color
-from dock_twoo.ui.workspace import get_workspace_tokens
+from dock_twoo.ui.workspace import CurrentPageStack, get_workspace_tokens
 
 
 class AttachedWindow(QWidget):
@@ -63,8 +63,9 @@ class AttachedWindow(QWidget):
         self.card_layout = QVBoxLayout(self.card_container)
         self.card_layout.setContentsMargins(0, 0, 0, 0)
 
-        # Stacked widget for attached apps
-        self.stack = QStackedWidget(self.card_container)
+        # Active-page stack so inactive drawers never inflate width/height minima
+        self.stack = CurrentPageStack(self.card_container)
+        self.stack.setMinimumWidth(0)
         self.card_layout.addWidget(self.stack)
 
         self.main_layout.addWidget(self.card_container)
@@ -110,9 +111,10 @@ class AttachedWindow(QWidget):
         self.stack.setCurrentWidget(widget)
         self._current_app_id = app_id
 
-        # Determine effective required width based on child contents
-        msh = self.minimumSizeHint()
-        eff_width = max(self.config.attached_width, msh.width())
+        # Uniform fixed drawer width across all attached panels
+        eff_width = int(self.config.attached_width)
+        self.setMinimumWidth(eff_width)
+        self.setMaximumWidth(eff_width)
 
         # Calculate attached geometry pinned beside dock
         target_geom = ScreenManager.calculate_attached_geometry(

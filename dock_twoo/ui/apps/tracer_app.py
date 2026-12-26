@@ -117,6 +117,7 @@ class SystemTracerAppWidget(BaseAttachedApp):
     def _button(self, text: str, callback, role: Optional[str] = None) -> QPushButton:
         btn = QPushButton(text, self)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setMinimumWidth(0)
         btn.setMinimumHeight(38)
         if role:
             btn.setProperty('role', role)
@@ -270,16 +271,18 @@ class SystemTracerAppWidget(BaseAttachedApp):
         self.report_browser = QTextBrowser(self)
         self.report_browser.setAccessibleName('System tracer usage report')
         self.report_browser.setOpenExternalLinks(False)
+        self.report_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.report_browser.setMinimumWidth(0)
         layout.addWidget(self.report_browser, 1)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
         self.speak_report_btn = self._button('Speak Report', self.speak_report, 'primary')
-        self.copy_report_btn = self._button('Copy Markdown', self.copy_report)
-        self.clear_btn = self._button('Clear Period', self.clear_current_period, 'danger')
+        self.copy_report_btn = self._button('Copy', self.copy_report)
+        self.clear_btn = self._button('Clear', self.clear_current_period, 'danger')
         btn_row.addWidget(self.speak_report_btn, 1)
-        btn_row.addWidget(self.copy_report_btn, 1)
-        btn_row.addWidget(self.clear_btn)
+        btn_row.addWidget(self.copy_report_btn, 0)
+        btn_row.addWidget(self.clear_btn, 0)
         layout.addLayout(btn_row)
 
         self.stack.addWidget(self.report_page)

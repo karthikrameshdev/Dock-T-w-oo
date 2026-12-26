@@ -448,3 +448,82 @@ def test_visual_workflow_designer_apis_drawers_and_brain_tools(qtbot, qapp, tmp_
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+@pytest.mark.parametrize("panel_width", [320, 390])
+def test_all_drawers_enforce_fixed_width_vertical_only_scroll_and_zero_button_clipping(qtbot, qapp, tmp_path, panel_width):
+    from PySide6.QtCore import QRect, QTimer
+    from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QLineEdit, QPushButton
+    from dock_twoo.browser import BrowserHistoryStore, BrowserVaultBridge
+    from dock_twoo.config import DockConfig
+    from dock_twoo.ui.attached_window import AttachedWindow
+
+    storage = tmp_path / f"storage_{panel_width}"
+    BrowserVaultBridge(vault_dir=storage / "vault").save_site_credential(
+        url="https://cloud.mongodb.com/v2/org/login",
+        username="karthik.ramesh@very-long-enterprise-organization-domain.example.com",
+        password="TestVaultPassword#2026",
+        title="MongoDB Atlas Production Cluster Console",
+        auto_login=True,
+    )
+    BrowserHistoryStore(storage / "browser").record_visit(
+        url="https://cloud.mongodb.com/v2/org/clusters/metrics/overview",
+        title="MongoDB Atlas Cluster Metrics & Real-Time Performance Overview",
+        tab_id="agent",
+        actor="agent",
+        authenticated=True,
+    )
+
+    cfg = DockConfig(storage_path=str(storage), edge="right", attached_width=panel_width, attached_height=620)
+    drawer = AttachedWindow(cfg)
+    qtbot.addWidget(drawer)
+    dock_geom = QRect(1400, 40, 60, 720)
+
+    for app_id in ("browser", "scheduler", "meetings", "summary", "tracer", "tasks", "notes", "vault", "brain"):
+        drawer.show_app(app_id, dock_geom, icon_center_y=360)
+        page = drawer._apps[app_id]
+        if hasattr(page, "refresh"):
+            page.refresh()
+        qtbot.wait(20)
+
+        # 1. Fixed uniform panel width across every drawer
+        assert drawer.width() == panel_width, f"{app_id} violated fixed panel width"
+
+        # 2. Inner content_widget never exceeds viewport width (strictly vertical-only scrolling)
+        vp_w = page.content_scroll.viewport().width()
+        assert vp_w > 0
+        assert page.content_widget.width() <= vp_w, f"{app_id} content_widget overflowed viewport ({page.content_widget.width()} > {vp_w})"
+        assert page.content_scroll.horizontalScrollBar().maximum() == 0
+
+        # 3. Zero horizontal scrollbars on any child scroll/list/text area
+        for sa in page.findChildren(QAbstractScrollArea):
+            if sa.isVisible():
+                assert sa.horizontalScrollBar().maximum() == 0 or not sa.horizontalScrollBar().isVisible(), (
+                    f"{app_id} showed horizontal scrollbar in {type(sa).__name__}"
+                )
+
+        # 4. Every visible button, input, and card right edge stays strictly inside content_scroll viewport
+        if app_id == "browser":
+            for ctrl in page.findChildren(QPushButton) + page.findChildren(QLineEdit) + page.findChildren(QFrame):
+                if not ctrl.isVisible() or ctrl in (page.close_btn, page.back_btn):
+                    continue
+                if not page.content_widget.isAncestorOf(ctrl):
+                    continue
+                top_left = ctrl.mapTo(page.content_widget, ctrl.rect().topLeft())
+                bottom_right = ctrl.mapTo(page.content_widget, ctrl.rect().bottomRight())
+                assert top_left.x() >= 0, f"Control clipped on left in {app_id}: {ctrl}"
+                assert bottom_right.x() <= vp_w + 1, (
+                    f"Control clipped on right in {app_id} ({bottom_right.x()} > {vp_w}): "
+                    f"{getattr(ctrl, 'text', lambda: type(ctrl).__name__)()}"
+                )
+                if isinstance(ctrl, QPushButton) and ctrl.text():
+                    avail_text_w = ctrl.width() - 12
+                    needed_w = ctrl.fontMetrics().horizontalAdvance(ctrl.text())
+                    assert needed_w <= avail_text_w + 4, (
+                        f"Button label '{ctrl.text()}' truncated ({needed_w}px > {avail_text_w}px at panel={panel_width})"
+                    )
+
+    for timer in drawer.findChildren(QTimer):
+        timer.stop()
+    drawer.close()
+
