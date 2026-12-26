@@ -377,13 +377,14 @@ class SchedulerAppWidget(BaseAttachedApp):
             self.refresh()
 
     def open_workflow_designer(self):
+        from dock_twoo.browser import open_in_app_browser
+
         wf_url = f'http://127.0.0.1:{self.config.server_port}/workflows.html'
-        try:
-            from dock_twoo.browser import get_browser_manager
-            get_browser_manager(self.config.get_storage_path()).show_browser_window(url=wf_url, tab_id='workflow-designer')
-        except Exception:
-            import webbrowser
-            webbrowser.open(wf_url)
+        open_in_app_browser(
+            wf_url,
+            tab_id='workflow-designer',
+            storage_root=self.config.get_storage_path(),
+        )
 
     def update_config(self, config):
         super().update_config(config)

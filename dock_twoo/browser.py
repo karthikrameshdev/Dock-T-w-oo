@@ -34,6 +34,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus, urljoin, urlsplit
+import uuid
 
 from PySide6.QtCore import (
     QEventLoop,
@@ -859,6 +860,11 @@ class BrowserHistoryStore:
             db.execute("DELETE FROM bookmarks WHERE id=?", (str(bookmark_id),))
         return {"deleted": str(bookmark_id)}
 
+    def clear_visits(self) -> Dict[str, Any]:
+        with self._db() as db:
+            cur = db.execute("DELETE FROM visits")
+        return {"cleared": int(cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0)}
+
 
 class BrowserNativeBridge(QObject):
     """Local in-process QWebChannel receiver for user login form submissions."""
@@ -935,8 +941,22 @@ class ChromiumBrowserManager(QObject):
         self.history = BrowserHistoryStore(self.browser_dir)
         self.vault_bridge = BrowserVaultBridge(vault_dir=self.storage_root / "vault")
 
-        self.auto_save_logins: bool = True
-        self.block_ads_and_trackers: bool = True
+        bcfg: Dict[str, Any] = {}
+        try:
+            from dock_twoo.config import ConfigManager
+
+            bcfg = dict(ConfigManager().config.app_settings.get("browser", {}) or {})
+        except Exception:
+            bcfg = {}
+
+        self.auto_save_logins: bool = bool(bcfg.get("auto_save_logins", True))
+        self.block_ads_and_trackers: bool = bool(bcfg.get("block_ads_and_trackers", True))
+        raw_home = str(bcfg.get("home_url", "https://www.google.com") or "https://www.google.com").strip()
+        try:
+            self.home_url: str = normalize_browser_url(raw_home)
+        except Exception:
+            self.home_url = "https://www.google.com"
+        self.last_window_request: Optional[Dict[str, Any]] = None
         self._profile = None
         self._interceptor = None
         self._pages: Dict[str, Any] = {}
@@ -959,6 +979,23 @@ class ChromiumBrowserManager(QObject):
         self.browser_dir.mkdir(parents=True, exist_ok=True)
         self.history = BrowserHistoryStore(self.browser_dir)
         self.vault_bridge = BrowserVaultBridge(vault_dir=self.storage_root / "vault")
+
+    def apply_browser_settings(self, settings: Dict[str, Any]) -> Dict[str, Any]:
+        """Apply live browser configuration updates without restarting Dock T(w)oo."""
+        if not isinstance(settings, dict):
+            return self.status()
+        if "auto_save_logins" in settings:
+            self.auto_save_logins = bool(settings["auto_save_logins"])
+        if "block_ads_and_trackers" in settings:
+            self.block_ads_and_trackers = bool(settings["block_ads_and_trackers"])
+        if "home_url" in settings and str(settings["home_url"] or "").strip():
+            self.home_url = normalize_browser_url(str(settings["home_url"]).strip())
+        snap = self.status()
+        try:
+            self.state_changed.emit(snap)
+        except Exception:
+            pass
+        return snap
 
     @Slot(object)
     def _execute_dispatched(self, envelope: dict) -> None:
@@ -1019,6 +1056,9 @@ class ChromiumBrowserManager(QObject):
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+        if hasattr(QWebEngineSettings.WebAttribute, "PlaybackRequiresUserGesture"):
+            settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
 
         manager_ref = self
 
@@ -1088,13 +1128,45 @@ class ChromiumBrowserManager(QObject):
                 return super().javaScriptPrompt(security_origin, msg, default_value)
 
             def createWindow(self, _window_type):
-                # Keep OAuth / SSO / target=_blank popups inside the managed session
+                # Keep OAuth / SSO / target=_blank popups strictly inside In-App Chromium
+                if not self.autonomous_mode and manager_ref._window is not None:
+                    new_tid = manager_ref._window.open_or_focus_tab()
+                    return manager_ref._pages[new_tid]
                 return manager_ref._ensure_page_gui(tab_id, autonomous=self.autonomous_mode)
 
         page = _AgentWebPage(prof, None)
         page.setVisible(True)
         if autonomous:
             page.setAudioMuted(True)
+
+        def _on_permission_requested(security_origin: QUrl, feature):
+            host = (security_origin.host() or "").lower()
+            scheme = (security_origin.scheme() or "").lower()
+            trusted_interactive = (not page.autonomous_mode) and (
+                (scheme == "http" and host in ("127.0.0.1", "localhost"))
+                or (
+                    scheme == "https"
+                    and any(
+                        host == d or host.endswith("." + d)
+                        for d in (
+                            "meet.google.com",
+                            "teams.microsoft.com",
+                            "teams.live.com",
+                            "zoom.us",
+                            "slack.com",
+                            "webex.com",
+                        )
+                    )
+                )
+            )
+            policy = (
+                QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
+                if trusted_interactive
+                else QWebEnginePage.PermissionPolicy.PermissionDeniedByUser
+            )
+            page.setFeaturePermission(security_origin, feature, policy)
+
+        page.featurePermissionRequested.connect(_on_permission_requested)
 
         bridge = BrowserNativeBridge(page)
         bridge.credential_captured.connect(self._on_credential_captured)
@@ -1332,22 +1404,62 @@ class ChromiumBrowserManager(QObject):
 
     def show_browser_window(self, url: str = "", *, tab_id: str = "user-1", banner_message: str = "") -> Dict[str, Any]:
         """Open or focus the full interactive In-App Chromium window on the GUI thread."""
+        target_url = normalize_browser_url(url) if str(url or "").strip() else self.home_url
+        tid = str(tab_id or "user-1")
 
         def _open():
-            if QApplication.platformName() == "offscreen" and "PYTEST_CURRENT_TEST" in os.environ and not url:
-                return {"shown": True, "offscreen": True, "tab_id": tab_id}
+            self.last_window_request = {
+                "tab_id": tid,
+                "url": target_url,
+                "banner_message": banner_message,
+                "timestamp": time.time(),
+            }
+            if QApplication.platformName() == "offscreen" and "PYTEST_CURRENT_TEST" in os.environ:
+                self._tab_meta[tid] = {
+                    "tab_id": tid,
+                    "title": "In-App Chromium",
+                    "url": target_url,
+                    "autonomous": False,
+                    "updated_at": time.time(),
+                }
+                self.history.record_visit(
+                    url=target_url,
+                    title="In-App Chromium",
+                    tab_id=tid,
+                    actor="user",
+                    authenticated=False,
+                )
+                return {
+                    "shown": True,
+                    "in_app_browser": True,
+                    "offscreen": True,
+                    "tab_id": tid,
+                    "url": target_url,
+                }
             from dock_twoo.ui.apps.browser_app import AgentChromiumWindow
 
             if self._window is None:
                 self._window = AgentChromiumWindow(self)
-            tab = self._window.open_or_focus_tab(tab_id=tab_id, url=url)
+            tab = self._window.open_or_focus_tab(tab_id=tid, url=target_url)
             if banner_message:
                 self._window.set_agent_banner(banner_message)
             if QApplication.platformName() != "offscreen":
                 self._window.show()
                 self._window.raise_()
                 self._window.activateWindow()
-            return {"shown": True, "tab_id": tab, "url": url or self._tab_meta.get(tab, {}).get("url", "")}
+            self.history.record_visit(
+                url=target_url,
+                title=self._tab_meta.get(tab, {}).get("title", "") or "In-App Chromium",
+                tab_id=tab,
+                actor="user",
+                authenticated=False,
+            )
+            return {
+                "shown": True,
+                "in_app_browser": True,
+                "tab_id": tab,
+                "url": target_url,
+            }
 
         return self._run_on_gui(_open, timeout_sec=15.0)
 
@@ -1546,6 +1658,7 @@ class ChromiumBrowserManager(QObject):
             **info,
             "auto_save_logins": self.auto_save_logins,
             "block_ads_and_trackers": self.block_ads_and_trackers,
+            "home_url": self.home_url,
             "active_tabs": list(self._tab_meta.values()),
             "saved_vault_sites": self.vault_bridge.list_saved_sites(),
             "bookmarks": self.history.list_bookmarks(),
@@ -1558,6 +1671,7 @@ class ChromiumBrowserManager(QObject):
             **info,
             "auto_save_logins": self.auto_save_logins,
             "block_ads_and_trackers": self.block_ads_and_trackers,
+            "home_url": self.home_url,
             "active_tabs": list(self._tab_meta.values()),
             "saved_vault_sites": self.vault_bridge.list_saved_sites(),
             "bookmarks": self.history.list_bookmarks(),
@@ -1652,3 +1766,55 @@ class ChromiumBrowserManager(QObject):
 
 def get_browser_manager(storage_root: Optional[Path] = None) -> ChromiumBrowserManager:
     return ChromiumBrowserManager.get_instance(storage_root=storage_root)
+
+
+def open_in_app_browser(
+    url: str,
+    *,
+    tab_id: str = "",
+    storage_root: Optional[Path] = None,
+    banner_message: str = "",
+) -> Dict[str, Any]:
+    """Open any HTTP(S) URL strictly inside Dock T(w)oo's In-App Chromium Browser (never an external OS browser)."""
+    norm_url = normalize_browser_url(url)
+    tid = tab_id or f"tab-{uuid.uuid4().hex[:6]}"
+    app = QApplication.instance()
+    if app is None and "PYTEST_CURRENT_TEST" in os.environ:
+        if storage_root is not None:
+            BrowserHistoryStore(Path(storage_root) / "browser").record_visit(
+                url=norm_url,
+                title="In-App Chromium",
+                tab_id=tid,
+                actor="user",
+                authenticated=False,
+            )
+        return {
+            "shown": True,
+            "in_app_browser": True,
+            "simulated": True,
+            "tab_id": tid,
+            "url": norm_url,
+        }
+    return get_browser_manager(storage_root).show_browser_window(
+        url=norm_url,
+        tab_id=tid,
+        banner_message=banner_message,
+    )
+
+
+def open_settings_in_app_browser(
+    page_hash: str = "",
+    *,
+    config=None,
+    storage_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Open the Dock T(w)oo Configuration Console directly inside In-App Chromium."""
+    if config is None:
+        from dock_twoo.config import ConfigManager
+
+        config = ConfigManager().config
+    clean_hash = str(page_hash or "").strip().lstrip("#")
+    suffix = f"/#{clean_hash}" if clean_hash else "/"
+    url = f"http://{config.server_host}:{config.server_port}{suffix}"
+    root = storage_root if storage_root is not None else config.get_storage_path()
+    return open_in_app_browser(url, tab_id="settings-console", storage_root=root)

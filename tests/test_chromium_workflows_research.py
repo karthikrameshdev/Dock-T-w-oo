@@ -556,3 +556,162 @@ def test_background_worker_thread_chromium_and_workflow_dispatch(qtbot, qapp, tm
             ChromiumBrowserManager._instance = None
 
 
+def test_zero_external_browser_imports_or_target_blank_across_codebase():
+    """Verify not a single module or static page in Dock T(w)oo invokes external OS browsers."""
+    repo_root = Path(__file__).resolve().parent.parent
+    pkg_dir = repo_root / "dock_twoo"
+    forbidden_py = ("import webbrowser", "webbrowser.open", "QDesktopServices.openUrl", "xdg-open")
+    for py_file in pkg_dir.rglob("*.py"):
+        src = py_file.read_text(encoding="utf-8")
+        for token in forbidden_py:
+            assert token not in src, f"Forbidden external browser call '{token}' found in {py_file}"
+
+    static_dir = pkg_dir / "server" / "static"
+    for web_file in list(static_dir.rglob("*.html")) + list(static_dir.rglob("*.js")):
+        src = web_file.read_text(encoding="utf-8")
+        assert 'target="_blank"' not in src and "target='_blank'" not in src, (
+            f"External/popup target='_blank' found in {web_file}"
+        )
+
+
+def test_all_settings_and_web_launches_route_strictly_to_in_app_chromium(qtbot, qapp, tmp_path):
+    """Ensure Dock Settings, Tray Console, Brain Settings, Meetings, Voice Router & open_url all use In-App Chromium."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QWidget
+    from dock_twoo.browser import BrowserHistoryStore, get_browser_manager, open_settings_in_app_browser
+    from dock_twoo.config import DockConfig
+    from dock_twoo.meetings import MeetingConnectorManager
+    from dock_twoo.server.web_server import WebConsoleServer
+    from dock_twoo.ui.apps.settings_app import SettingsAppWidget
+    from dock_twoo.ui.tray import DockTrayIcon
+
+    ChromiumBrowserManager._instance = None
+    cfg_mgr = ConfigManager(tmp_path / "config.json")
+    cfg_mgr.update({"storage_path": str(tmp_path / "data"), "server_port": 29842})
+    mgr = get_browser_manager(cfg_mgr.config.get_storage_path())
+    cfg_mgr.config_updated.connect(
+        lambda cfg: mgr.apply_browser_settings(cfg.app_settings.get("browser", {}))
+    )
+
+    try:
+        # 1. Settings helper & Brain `#brain` deep link
+        s1 = open_settings_in_app_browser(config=cfg_mgr.config)
+        assert s1["shown"] is True and s1["in_app_browser"] is True
+        assert s1["tab_id"] == "settings-console"
+        assert s1["url"] == "http://127.0.0.1:29842/"
+
+        s_brain = open_settings_in_app_browser("brain", config=cfg_mgr.config)
+        assert s_brain["url"] == "http://127.0.0.1:29842/#brain"
+        assert mgr.last_window_request["url"] == "http://127.0.0.1:29842/#brain"
+
+        # 2. SettingsAppWidget button handler
+        settings_widget = SettingsAppWidget(cfg_mgr.config)
+        qtbot.addWidget(settings_widget)
+        settings_widget._open_web_console()
+        assert mgr.last_window_request["tab_id"] == "settings-console"
+        assert mgr.last_window_request["url"] == "http://127.0.0.1:29842/"
+
+        # 3. Tray 'Open Settings Console...' handler
+        dummy_dock = QWidget()
+        qtbot.addWidget(dummy_dock)
+        tray = DockTrayIcon(dummy_dock, cfg_mgr)
+        tray._open_console()
+        assert mgr.last_window_request["tab_id"] == "settings-console"
+        assert mgr.last_window_request["url"] == "http://127.0.0.1:29842/"
+
+        # 4. WebConsoleServer.open_browser() (--console CLI path)
+        ws = WebConsoleServer(cfg_mgr)
+        ws_res = ws.open_browser("workflows")
+        assert ws_res["in_app_browser"] is True
+        assert ws_res["url"] == "http://127.0.0.1:29842/#workflows"
+
+        # 5. Companion Voice Router ("Open settings" / "Open browser settings")
+        r_set = try_companion_fast_path("Open settings", storage_root=cfg_mgr.config.get_storage_path())
+        assert r_set is not None and "In-App Chromium" in str(r_set)
+        r_bset = try_companion_fast_path("Open browser settings", storage_root=cfg_mgr.config.get_storage_path())
+        assert r_bset is not None and "In-App Chromium" in str(r_bset)
+        assert mgr.last_window_request["url"].endswith("/#workflows")
+
+        # 6. Agent LocalTools `open_url` tool (strictly HTTPS + no embedded credentials + In-App Chromium)
+        tools = LocalTools(manager=None)
+        cancel = threading.Event()
+        opened = tools.execute("open_url", {"url": "https://medium.com/tag/quantum-computing"}, cancel)
+        assert opened["opened"] == "https://medium.com/tag/quantum-computing"
+        assert opened["in_app_browser"] is True
+        assert mgr.last_window_request["url"] == "https://medium.com/tag/quantum-computing"
+        with pytest.raises(ValueError):
+            tools.execute("open_url", {"url": "http://insecure.example.com"}, cancel)
+        with pytest.raises(ValueError):
+            tools.execute("open_url", {"url": "https://user:secret@example.com"}, cancel)
+
+        # 7. Meetings web join URL (Google Meet -> In-App Chromium)
+        cmgr = MeetingConnectorManager(cfg_mgr.config.get_storage_path() / "meetings")
+        connectors = cmgr.list_connectors()["connectors"]
+        gmeet = next(c for c in connectors if c["id"] == "google_meet")
+        assert "In-App Chromium" in gmeet["status_label"] or gmeet["installed"]
+        joined = cmgr.open_target("google_meet", "https://meet.google.com/abc-defg-hij")
+        assert joined["launched"] is True
+        assert joined["in_app_browser"] is True
+        assert joined["tab_id"] == "meeting-google_meet"
+        assert mgr.last_window_request["url"] == "https://meet.google.com/abc-defg-hij"
+
+        visits = BrowserHistoryStore(cfg_mgr.config.get_storage_path() / "browser").recent_visits(20)
+        visited_urls = [v["url"] for v in visits]
+        assert "https://meet.google.com/abc-defg-hij" in visited_urls
+        assert "https://medium.com/tag/quantum-computing" in visited_urls
+    finally:
+        mgr.shutdown()
+        ChromiumBrowserManager._instance = None
+
+
+def test_in_app_chromium_settings_console_api_and_history_clear(tmp_path):
+    """Verify `/api/browser/settings` updates In-App Chromium settings live and clears visit history."""
+    from dock_twoo.browser import BrowserHistoryStore
+
+    cfg_mgr = ConfigManager(tmp_path / "config.json")
+    cfg_mgr.update({"storage_path": str(tmp_path / "data")})
+    hist = BrowserHistoryStore(cfg_mgr.config.get_storage_path() / "browser")
+    hist.record_visit(url="https://arxiv.org/abs/2501.00001", title="Quantum Paper", tab_id="agent", actor="agent")
+    assert len(hist.recent_visits(10)) == 1
+
+    handler_cls = type("BoundHandler", (ConsoleRequestHandler,), {"config_manager": cfg_mgr})
+    httpd = ConsoleHTTPServer(("127.0.0.1", 0), handler_cls)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    headers = {"Content-Type": "application/json", "X-Brain-Request": "local"}
+
+    try:
+        req = urllib.request.Request(
+            f"{base}/api/browser/settings",
+            data=json.dumps({
+                "auto_save_logins": False,
+                "block_ads_and_trackers": False,
+                "home_url": "duckduckgo.com",
+                "clear_history": True,
+            }).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        assert payload["success"] is True
+        assert payload["cleared_visits"] == 1
+        b_state = payload["browser"]
+        assert b_state["auto_save_logins"] is False
+        assert b_state["block_ads_and_trackers"] is False
+        assert b_state["home_url"] == "https://duckduckgo.com"
+        assert b_state["recent_visits"] == []
+
+        # Verify persisted into ConfigManager
+        saved_bcfg = cfg_mgr.config.app_settings["browser"]
+        assert saved_bcfg["auto_save_logins"] is False
+        assert saved_bcfg["block_ads_and_trackers"] is False
+        assert saved_bcfg["home_url"] == "https://duckduckgo.com"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+

@@ -1016,33 +1016,92 @@
         <!-- Page: In-App Chromium & Visual Workflow Designer -->
         <div class="page-view" id="page-workflows">
           <div class="page-header">
-            <h2>In-App Open-Source Chromium &amp; Visual Workflow Designer</h2>
-            <p>Agent-controlled embedded Chromium browser with Vault auto-login, multi-source Deep Research, and workflow-driven scheduling</p>
+            <h2>In-App Open-Source Chromium &amp; Workflows</h2>
+            <p>Configure Dock T(w)oo's embedded Chromium browser, encrypted Vault auto-login sites, and workflow-driven scheduling — 100% inside the in-app browser</p>
           </div>
 
           <div class="settings-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+              <h3 style="margin:0;">In-App Chromium Engine &amp; Privacy Configuration</h3>
+              <span class="badge" id="chromiumEngineBadge">Open-Source Chromium · Persistent Agent Profile</span>
+            </div>
+
+            <div class="form-group">
+              <label for="browserHomeUrl">Default Home / New-Tab URL</label>
+              <p class="field-desc">Default page opened for new In-App Chromium tabs and quick launches</p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <input type="url" id="browserHomeUrl" placeholder="https://www.google.com" style="flex:1;min-width:220px;" />
+                <button type="button" id="openChromiumHomeBtn" class="btn btn-secondary">🌐 Open Home Tab</button>
+              </div>
+            </div>
+
+            <div class="toggle-group" style="display:grid;gap:12px;margin-top:14px;">
+              <label class="toggle-row">
+                <div>
+                  <span style="display:block;font-weight:600;">Auto-Save Submitted Site Logins to Encrypted Vault</span>
+                  <span class="field-desc" style="margin:2px 0 0 0;">Automatically encrypt and store credentials in AES-256-GCM Vault when you sign into sites inside In-App Chromium</span>
+                </div>
+                <input type="checkbox" id="browserAutoSaveLoginsToggle" checked />
+              </label>
+
+              <label class="toggle-row">
+                <div>
+                  <span style="display:block;font-weight:600;">Block Third-Party Ads &amp; Trackers (Agent Speed Mode)</span>
+                  <span class="field-desc" style="margin:2px 0 0 0;">Accelerate Deep Research and autonomous workflows by blocking ad &amp; analytics trackers</span>
+                </div>
+                <input type="checkbox" id="browserBlockTrackersToggle" checked />
+              </label>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.08);">
+              <span class="help-text" id="chromiumProfilePath">Persistent Profile: ~/.dock2/browser/chromium_profile</span>
+              <button type="button" id="clearBrowserHistoryBtn" class="btn btn-secondary">Clear Visit History</button>
+            </div>
+          </div>
+
+          <div class="settings-card" style="margin-top: 16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+              <h3 style="margin:0;">Vault Auto-Login Sites</h3>
+              <span class="badge" id="chromiumVaultCountBadge">0 saved</span>
+            </div>
+            <p class="field-desc" style="margin-bottom:14px;">
+              Credentials are stored locally with AES-256-GCM encryption inside Vault and injected strictly on verified HTTPS origins — never exposed to any LLM.
+            </p>
+
+            <div id="settingsVaultSitesList" style="display:grid;gap:10px;margin-bottom:16px;"></div>
+
+            <form id="settingsAddVaultSiteForm" style="display:grid;gap:10px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.08);">
+              <h4 style="margin:0;font-size:13px;">+ Save or Update Site Login in Vault</h4>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+                <input type="text" id="vaultSiteUrlInput" placeholder="Site URL (https://vpn.example.com)" required />
+                <input type="text" id="vaultSiteTitleInput" placeholder="Label (VPN / Medium / YouTube)" />
+                <input type="text" id="vaultSiteUserInput" placeholder="Username or Email" />
+                <input type="password" id="vaultSitePassInput" placeholder="Password (AES-256-GCM Vault)" required />
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;">
+                  <input type="checkbox" id="vaultSiteAutoLoginInput" checked />
+                  <span>Enable automatic sign-in for AI agents &amp; scheduled workflows</span>
+                </label>
+                <button type="submit" class="btn btn-primary">🔐 Save Login to Vault</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="settings-card" style="margin-top: 16px;">
             <h3>Visual Workflow Designer &amp; Advanced Scheduler</h3>
             <p style="color: var(--text-muted, #94a3b8); font-size: 13px; line-height: 1.5; margin-bottom: 16px;">
               Build multi-step automated schedules (Morning VPN Auto-Connect with Vault sign-in, Google Deep Research briefings,
-              logged-in Medium/YouTube digests, guarded commands, and daily Work Summaries) in the dedicated Visual Workflow Designer.
+              logged-in Medium/YouTube digests, guarded commands, and daily Work Summaries) directly inside In-App Chromium.
             </p>
             <div style="display: flex; flex-wrap: wrap; gap: 10px;">
               <a href="/workflows.html" class="btn btn-primary" style="text-decoration: none; display: inline-flex; align-items: center; gap: 8px;">
                 ⚡ Launch Visual Workflow Designer
               </a>
-              <a href="/workflows.html" target="_blank" rel="noopener" class="btn btn-secondary" style="text-decoration: none;">
-                Open Designer in New Tab
-              </a>
+              <button type="button" id="openDesignerInAppTabBtn" class="btn btn-secondary">
+                Open Designer in Dedicated In-App Tab
+              </button>
             </div>
-          </div>
-
-          <div class="settings-card" style="margin-top: 16px;">
-            <h3>Agent-First Embedded Chromium &amp; Vault Credentials</h3>
-            <p style="color: var(--text-muted, #94a3b8); font-size: 13px; line-height: 1.5;">
-              Open the <strong>Browser</strong> icon on Dock T(w)oo and sign into any platform once (VPN portal, Medium, YouTube, dashboards).
-              Cookies persist in <code>~/.dock2/browser/chromium_profile</code>, and saved credentials are encrypted with AES-256-GCM inside
-              <strong>Vault</strong> so future agent tasks and scheduled workflows authenticate automatically without exposing secrets to any model.
-            </p>
           </div>
         </div>
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import webbrowser
 from typing import Optional
 
 from PySide6.QtCore import QPoint, QRect, Qt
@@ -59,7 +58,7 @@ class DockTrayIcon(QSystemTrayIcon):
 
         self.menu.addSeparator()
 
-        console_action = QAction("Open Web Console...", self)
+        console_action = QAction("Open Settings Console...", self)
         console_action.triggered.connect(self._open_console)
         self.menu.addAction(console_action)
 
@@ -213,9 +212,9 @@ class DockTrayIcon(QSystemTrayIcon):
             self.dock_window.raise_()
 
     def _open_console(self) -> None:
-        cfg = self.config_manager.config
-        url = f"http://{cfg.server_host}:{cfg.server_port}"
-        webbrowser.open(url)
+        from dock_twoo.browser import open_settings_in_app_browser
+
+        open_settings_in_app_browser(config=self.config_manager.config)
 
     def _set_edge(self, edge: str) -> None:
         self.config_manager.update({"edge": edge})

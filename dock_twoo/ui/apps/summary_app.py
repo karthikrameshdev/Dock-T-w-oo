@@ -172,7 +172,9 @@ class SummaryAppWidget(BaseAttachedApp):
         # Rich HTML Summary Browser
         self.browser = QTextBrowser(self)
         self.browser.setAccessibleName('Unified work summary')
+        self.browser.setOpenLinks(False)
         self.browser.setOpenExternalLinks(False)
+        self.browser.anchorClicked.connect(self._open_summary_link_in_app_browser)
         self.browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.browser.setMinimumWidth(0)
         self.browser.setMinimumHeight(200)
@@ -288,6 +290,13 @@ class SummaryAppWidget(BaseAttachedApp):
             if cb is not None:
                 cb.setText(self._last_report['markdown'])
                 self.status_lbl.setText('Copied Markdown summary to clipboard.')
+
+    def _open_summary_link_in_app_browser(self, qurl) -> None:
+        raw = qurl.toString() if hasattr(qurl, 'toString') else str(qurl or '')
+        if raw.startswith(('http://', 'https://')):
+            from dock_twoo.browser import open_in_app_browser
+
+            open_in_app_browser(raw, storage_root=self.config.get_storage_path())
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

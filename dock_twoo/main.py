@@ -8,7 +8,7 @@ import signal
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QLockFile
+from PySide6.QtCore import Qt, QLockFile, QTimer
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication
 
@@ -26,7 +26,7 @@ def main() -> int:
     parser.add_argument(
         "--console",
         action="store_true",
-        help="Open the Web Configuration Console in default browser at launch",
+        help="Open the Configuration Console in the In-App Chromium browser at launch",
     )
     parser.add_argument(
         "--edge",
@@ -119,6 +119,9 @@ def main() -> int:
     from dock_twoo.browser import get_browser_manager
     tracer = get_system_tracer(config_mgr)
     browser_mgr = get_browser_manager(config_mgr.config.get_storage_path())
+    config_mgr.config_updated.connect(
+        lambda cfg: browser_mgr.apply_browser_settings(cfg.app_settings.get("browser", {}))
+    )
     app.aboutToQuit.connect(browser_mgr.shutdown)
     app.aboutToQuit.connect(tracer.stop)
     app.aboutToQuit.connect(brain.shutdown)
@@ -129,7 +132,7 @@ def main() -> int:
     web_server.start()
 
     if args.console:
-        web_server.open_browser()
+        QTimer.singleShot(0, web_server.open_browser)
 
     # Set App Icon
     icon_mgr = IconManager.get_instance()

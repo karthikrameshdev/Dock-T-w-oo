@@ -38,6 +38,7 @@ from dock_twoo.browser import (
     chromium_engine_info,
     get_browser_manager,
     normalize_browser_url,
+    open_settings_in_app_browser,
 )
 from dock_twoo.ui.apps.base_app import BaseAttachedApp
 
@@ -200,8 +201,12 @@ class AgentChromiumWindow(QWidget):
         self.workflows_btn.setProperty("role", "primary")
         self.workflows_btn.clicked.connect(self.open_workflow_designer_tab)
 
+        self.settings_btn = QPushButton("⚙ Settings", toolbar)
+        self.settings_btn.setToolTip("Open Dock T(w)oo Configuration Console in this browser")
+        self.settings_btn.clicked.connect(self.open_settings_tab)
+
         self.new_tab_btn = QPushButton("+ Tab", toolbar)
-        self.new_tab_btn.clicked.connect(lambda: self.open_or_focus_tab(url="https://www.google.com"))
+        self.new_tab_btn.clicked.connect(lambda: self.open_or_focus_tab(url=self.manager.home_url))
 
         for w in (
             self.back_btn,
@@ -211,6 +216,7 @@ class AgentChromiumWindow(QWidget):
             self.vault_fill_btn,
             self.vault_save_btn,
             self.workflows_btn,
+            self.settings_btn,
             self.new_tab_btn,
         ):
             tb.addWidget(w, 1 if w is self.omnibox else 0)
@@ -299,6 +305,13 @@ class AgentChromiumWindow(QWidget):
         cfg = ConfigManager().config
         wf_url = f"http://127.0.0.1:{cfg.server_port}/workflows.html"
         return self.open_or_focus_tab(tab_id="workflow-designer", url=wf_url)
+
+    def open_settings_tab(self) -> str:
+        from dock_twoo.config import ConfigManager
+
+        cfg = ConfigManager().config
+        settings_url = f"http://{cfg.server_host}:{cfg.server_port}/"
+        return self.open_or_focus_tab(tab_id="settings-console", url=settings_url)
 
     def _update_tab_title(self, tab_id: str, title: str) -> None:
         if tab_id in self._tab_order:
@@ -528,7 +541,7 @@ class BrowserAppWidget(BaseAttachedApp):
         )
         el.addWidget(self.open_browser_btn)
 
-        # Balanced compact secondary row
+        # Balanced compact secondary row (2 spacious buttons — zero truncation even at 320px width)
         sec_row = QHBoxLayout()
         sec_row.setSpacing(8)
         self.open_workflows_btn = self._button(
@@ -537,16 +550,16 @@ class BrowserAppWidget(BaseAttachedApp):
             height=36,
             compact=True,
         )
-        self.open_workflows_btn.setToolTip("Open Visual Workflow Designer in Chromium")
-        self.add_login_btn = self._button(
-            "+ Save Login",
-            self._add_vault_login,
+        self.open_workflows_btn.setToolTip("Open Visual Workflow Designer in In-App Chromium")
+        self.open_settings_btn = self._button(
+            "⚙ Settings",
+            self._open_settings_console,
             height=36,
             compact=True,
         )
-        self.add_login_btn.setToolTip("Save site credentials to encrypted Vault")
+        self.open_settings_btn.setToolTip("Open Settings Console in In-App Chromium")
         sec_row.addWidget(self.open_workflows_btn, 1)
-        sec_row.addWidget(self.add_login_btn, 1)
+        sec_row.addWidget(self.open_settings_btn, 1)
         el.addLayout(sec_row)
         self.content_layout.addWidget(self.engine_card)
 
@@ -599,6 +612,15 @@ class BrowserAppWidget(BaseAttachedApp):
         vault_hdr.addWidget(vh_lbl, 1)
         vault_hdr.addWidget(self.vault_count_lbl, 0)
         self.content_layout.addLayout(vault_hdr)
+
+        self.add_login_btn = self._button(
+            "+ Save Site Login to Vault",
+            self._add_vault_login,
+            height=36,
+            compact=True,
+        )
+        self.add_login_btn.setToolTip("Save site credentials to encrypted Vault")
+        self.content_layout.addWidget(self.add_login_btn)
 
         self.vault_sites_host = QWidget(self)
         self.vault_sites_host.setMinimumWidth(0)
@@ -701,17 +723,20 @@ class BrowserAppWidget(BaseAttachedApp):
         return card
 
     def _open_full_window(self) -> None:
-        self.browser_mgr.show_browser_window(url="https://www.google.com")
+        self.browser_mgr.show_browser_window(url=self.browser_mgr.home_url)
 
     def _open_workflow_designer(self) -> None:
         wf_url = f"http://127.0.0.1:{self.config.server_port}/workflows.html"
         self.browser_mgr.show_browser_window(url=wf_url, tab_id="workflow-designer")
 
+    def _open_settings_console(self) -> None:
+        open_settings_in_app_browser(config=self.config)
+
     def _open_target(self, url: str) -> None:
         self.browser_mgr.show_browser_window(url=url)
 
     def _launch_url(self) -> None:
-        raw = self.url_input.text().strip() or "https://www.google.com"
+        raw = self.url_input.text().strip() or self.browser_mgr.home_url
         self.browser_mgr.show_browser_window(url=raw)
         self.refresh()
 

@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import threading
 import urllib.parse
-import webbrowser
 from dock_twoo.brain.animation import ACTIONS
 from dock_twoo.brain.catalog import characters, character
 
@@ -32,7 +31,7 @@ TOOLS=[
  tool('delete_file','Delete a single regular file. User files require native approval. Never retry a denied request.',{'path':S},['path']),
  tool('open_app','Open an installed app. Optionally specify path to open a media/document file with it.',{'name':S,'path':S,'text':S},['name']),
  tool('control_media','Control media playback and audio volume for applications (like QuickTime Player, Music, Spotify) or the system.',{'action':{'type':'string','enum':['volume_up','volume_down','set_volume','mute','unmute','play_pause','play','pause','next_track','previous_track']},'app':S,'value':I},['action']),
- tool('open_url','Open a user-requested HTTPS web page in the browser.',{'url':S},['url']),
+ tool('open_url','Open a user-requested HTTPS web page in the in-app Chromium browser.',{'url':S},['url']),
  tool('observe_desktop','Get a fresh text accessibility tree with control ids; no screenshot is uploaded.'),
  tool('click','Click a control from the latest observation; observe again afterwards.',{'observation':S,'control':S},['observation','control']),
  tool('type_text','Enter literal text into the focused editable field, without submitting it.',{'observation':S,'text':S},['observation','text']),
@@ -309,6 +308,11 @@ class LocalTools:
             from dock_twoo.keep_awake import get_keep_awake
             return get_keep_awake().set_enabled(args['enabled'])
         if name=='open_dock_app':
+            if args['app'] in ('settings', 'console'):
+                from dock_twoo.browser import open_settings_in_app_browser
+                root=self.manager.store.data_dir.parent if self.manager else None
+                res=open_settings_in_app_browser(storage_root=root)
+                return {'requested_app':'settings','in_app_browser':True,'url':res.get('url','')}
             if self.manager is None:raise RuntimeError('The Dock app is not running.')
             self.on_main(lambda:self.manager.app_open_requested.emit(args['app']),cancel)
             return {'requested_app':args['app']}
@@ -459,10 +463,10 @@ class LocalTools:
             wf_store=WorkflowStore(root/'workflows' if root else None)
             if name=='open_workflow_designer':
                 from dock_twoo.config import ConfigManager
-                from dock_twoo.browser import get_browser_manager
+                from dock_twoo.browser import open_in_app_browser
                 cfg=ConfigManager().config
                 wf_url=f'http://127.0.0.1:{cfg.server_port}/workflows.html'
-                shown=get_browser_manager(root).show_browser_window(url=wf_url,tab_id='workflow-designer')
+                shown=open_in_app_browser(wf_url,tab_id='workflow-designer',storage_root=root)
                 return {'opened_workflow_designer':wf_url,**shown}
             if name=='list_workflows':
                 return {'workflows':wf_store.list(),'recent_runs':wf_store.list_runs(limit=10)}
@@ -521,8 +525,11 @@ class LocalTools:
         if name=='open_url':
             url=args['url'];address=urllib.parse.urlsplit(url)
             if address.scheme!='https' or not address.hostname or address.username or address.password:raise ValueError('Use a public HTTPS URL without embedded credentials.')
-            if not webbrowser.open(url):raise RuntimeError('The browser could not open the URL.')
-            return {'opened':url,'page_loaded_verified':False}
+            from dock_twoo.browser import open_in_app_browser
+            root=self.manager.store.data_dir.parent if self.manager else None
+            res=open_in_app_browser(url,storage_root=root)
+            if not res.get('shown'):raise RuntimeError('The browser could not open the URL.')
+            return {'opened':url,'in_app_browser':True,'tab_id':res.get('tab_id',''),'page_loaded_verified':False}
         if self.manager and hasattr(self.manager,'run_on_main_thread') and name in ('observe_desktop','click','type_text','press_key','scroll','drag','get_selected_text'):
             self.driver.frontmost_pid=lambda:self.desktop_pid(cancel)
         if name=='observe_desktop':return self.driver.observe()

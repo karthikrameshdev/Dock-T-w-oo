@@ -254,6 +254,7 @@ def get_default_app_settings() -> Dict[str, Dict[str, Any]]:
         "browser": {
             "auto_save_logins": True,
             "block_ads_and_trackers": True,
+            "home_url": "https://www.google.com",
         },
     }
 

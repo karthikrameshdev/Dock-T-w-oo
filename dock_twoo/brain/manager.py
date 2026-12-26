@@ -9,7 +9,6 @@ import os
 import re
 import threading
 import time
-import webbrowser
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QMetaObject, QObject, QPoint, QThread, QTimer, Qt, Signal, Slot
@@ -1071,7 +1070,9 @@ class BrainManager(QObject, BrainSessions, AssistantLifecycle):
             self.speech.whistle()
 
     def open_console_settings(self) -> None:
-        webbrowser.open("http://127.0.0.1:28842/#brain")
+        from dock_twoo.browser import open_settings_in_app_browser
+
+        open_settings_in_app_browser("brain")
 
     def get_status(self) -> Dict[str, Any]:
         """Read GUI state on its owning thread, not the HTTP server worker."""

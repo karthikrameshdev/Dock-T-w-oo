@@ -9,7 +9,6 @@ import json
 import mimetypes
 import os
 import threading
-import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -163,6 +162,7 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
                         **info,
                         'auto_save_logins':bcfg.get('auto_save_logins',True),
                         'block_ads_and_trackers':bcfg.get('block_ads_and_trackers',True),
+                        'home_url':bcfg.get('home_url','https://www.google.com'),
                         'saved_vault_sites':BrowserVaultBridge(vault_dir=sroot/'vault').list_saved_sites(),
                         'bookmarks':BrowserHistoryStore(sroot/'browser').list_bookmarks(),
                         'recent_visits':BrowserHistoryStore(sroot/'browser').recent_visits(20),
@@ -427,7 +427,7 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
         if path in ('/api/brain/settings', '/api/brain/profile', '/api/brain/key', '/api/brain/activate-profile', '/api/brain/profile/delete', '/api/brain/profiles') and not self._local_control(write=True):
             self._json(403, {'success': False, 'error': 'Use the local application controls.'})
             return
-        if path in ('/api/brain/model','/api/brain/model/test','/api/brain/stop','/api/tasks','/api/keep-awake','/api/brain/profiles','/api/brain/profile','/api/brain/activate-profile','/api/brain/profile/delete','/api/brain/character-profile','/api/brain/memory/forget','/api/brain/awake','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation','/api/browser/open','/api/browser/login','/api/browser/action','/api/browser/vault','/api/browser/research','/api/workflows','/api/workflows/run','/api/workflows/toggle','/api/workflows/delete'):
+        if path in ('/api/brain/model','/api/brain/model/test','/api/brain/stop','/api/tasks','/api/keep-awake','/api/brain/profiles','/api/brain/profile','/api/brain/activate-profile','/api/brain/profile/delete','/api/brain/character-profile','/api/brain/memory/forget','/api/brain/awake','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation','/api/browser/open','/api/browser/login','/api/browser/action','/api/browser/vault','/api/browser/research','/api/browser/settings','/api/workflows','/api/workflows/run','/api/workflows/toggle','/api/workflows/delete'):
             if not self._local_control(write=True):
                 self._json(403,{'success':False,'error':'Use the local application controls.'});return
             try:
@@ -487,6 +487,51 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
                             auto_login=bool(body.get('auto_login',True)),
                         )
                     self._json(200,{'success':True,'credential':res});return
+                if path=='/api/browser/settings':
+                    from dock_twoo.browser import (
+                        BrowserHistoryStore,
+                        BrowserVaultBridge,
+                        ChromiumBrowserManager,
+                        chromium_engine_info,
+                        normalize_browser_url,
+                    )
+                    hist=BrowserHistoryStore(sroot/'browser')
+                    cleared=0
+                    if body.get('clear_history'):
+                        cleared=hist.clear_visits().get('cleared',0)
+                    b_changes={}
+                    if 'auto_save_logins' in body:
+                        if type(body['auto_save_logins']) is not bool:
+                            raise ValueError('auto_save_logins must be a boolean.')
+                        b_changes['auto_save_logins']=body['auto_save_logins']
+                    if 'block_ads_and_trackers' in body:
+                        if type(body['block_ads_and_trackers']) is not bool:
+                            raise ValueError('block_ads_and_trackers must be a boolean.')
+                        b_changes['block_ads_and_trackers']=body['block_ads_and_trackers']
+                    if 'home_url' in body:
+                        b_changes['home_url']=normalize_browser_url(str(body['home_url'] or '').strip())
+                    if b_changes:
+                        cur_app=dict(self.config_manager.config.app_settings)
+                        cur_browser=dict(cur_app.get('browser',{}))
+                        cur_browser.update(b_changes)
+                        cur_app['browser']=cur_browser
+                        self.config_manager.update({'app_settings':cur_app})
+                        if ChromiumBrowserManager._instance is not None:
+                            ChromiumBrowserManager._instance.apply_browser_settings(cur_browser)
+                    bcfg=self.config_manager.config.app_settings.get('browser',{})
+                    self._json(200,{
+                        'success':True,
+                        'cleared_visits':cleared,
+                        'browser':{
+                            **chromium_engine_info(sroot),
+                            'auto_save_logins':bcfg.get('auto_save_logins',True),
+                            'block_ads_and_trackers':bcfg.get('block_ads_and_trackers',True),
+                            'home_url':bcfg.get('home_url','https://www.google.com'),
+                            'saved_vault_sites':BrowserVaultBridge(vault_dir=sroot/'vault').list_saved_sites(),
+                            'bookmarks':hist.list_bookmarks(),
+                            'recent_visits':hist.recent_visits(20),
+                        },
+                    });return
                 if path=='/api/browser/research':
                     from dock_twoo.deep_research import DeepResearchEngine
                     from dock_twoo.brain.manager import BrainManager
@@ -756,6 +801,14 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 updated = self.config_manager.update(updates)
+                try:
+                    from dock_twoo.browser import ChromiumBrowserManager
+                    if ChromiumBrowserManager._instance is not None:
+                        ChromiumBrowserManager._instance.apply_browser_settings(
+                            updated.app_settings.get("browser", {})
+                        )
+                except Exception:
+                    pass
                 self._set_headers(HTTPStatus.OK, "application/json")
                 self.wfile.write(
                     json.dumps({"success": True, "config": updated.to_dict()}).encode("utf-8")
@@ -992,7 +1045,8 @@ class WebConsoleServer:
                 pass
             self.server = None
 
-    def open_browser(self) -> None:
-        """Open web console in default browser."""
-        url = f"http://{self.host}:{self.port}"
-        webbrowser.open(url)
+    def open_browser(self, page_hash: str = "") -> Dict[str, Any]:
+        """Open the Configuration Console directly inside Dock T(w)oo's In-App Chromium browser."""
+        from dock_twoo.browser import open_settings_in_app_browser
+
+        return open_settings_in_app_browser(page_hash, config=self.config_manager.config)

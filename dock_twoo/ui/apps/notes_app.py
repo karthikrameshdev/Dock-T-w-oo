@@ -476,6 +476,7 @@ class NotesAppWidget(BaseAttachedApp):
         self.preview = QTextBrowser(self.editor_stack)
         self.preview.setOpenLinks(False)
         self.preview.setOpenExternalLinks(False)
+        self.preview.anchorClicked.connect(self._open_note_link_in_app_browser)
         self.editor_stack.addWidget(self.preview)
         editor.addWidget(self.editor_stack, 1)
         self.save_status = QLabel('Changes are saved automatically', self.editor_page)
@@ -484,6 +485,13 @@ class NotesAppWidget(BaseAttachedApp):
         self.stack.addWidget(self.editor_page)
         self.toast = NotesToast(self)
         self._show_preview(False)
+
+    def _open_note_link_in_app_browser(self, qurl) -> None:
+        raw = qurl.toString() if hasattr(qurl, 'toString') else str(qurl or '')
+        if raw.startswith(('http://', 'https://')):
+            from dock_twoo.browser import open_in_app_browser
+
+            open_in_app_browser(raw, storage_root=self.config.get_storage_path())
 
     def _show_preview(self, enabled: bool) -> None:
         if enabled:self.preview.setMarkdown(self.body_edit.toPlainText())

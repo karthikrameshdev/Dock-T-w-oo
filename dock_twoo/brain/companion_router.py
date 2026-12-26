@@ -216,13 +216,23 @@ def try_companion_fast_path(
             reply.tts_lang = SUPPORTED_LANGUAGES.get(last_entry.get('target_lang', 'en'), {}).get('kokoro_lang', 'en-us')
             return reply
 
-    # 2. Direct Dock Drawer & In-App Chromium / Workflow Designer Open Commands
+    # 2. Direct Dock Drawer & In-App Chromium / Settings / Workflow Designer Open Commands
+    if re.fullmatch(
+        r'(?:please\s+)?(?:open|show|launch)\s+(?:the\s+|my\s+)?(?:dock\s+)?(?:settings|configuration|web\s+console|settings\s+console|browser\s+settings)',
+        low,
+    ):
+        from dock_twoo.browser import open_settings_in_app_browser
+
+        page_hash = 'workflows' if 'browser' in low else ''
+        open_settings_in_app_browser(page_hash, storage_root=root)
+        return AgentReply('Opening Settings in In-App Chromium.', emotion='happy', gesture='nod')
+
     if re.fullmatch(r'(?:please\s+)?(?:open|show|launch)\s+(?:the\s+|my\s+)?workflow\s+designer', low):
         from dock_twoo.config import ConfigManager
-        from dock_twoo.browser import get_browser_manager
+        from dock_twoo.browser import open_in_app_browser
         cfg = ConfigManager().config
         wf_url = f'http://127.0.0.1:{cfg.server_port}/workflows.html'
-        get_browser_manager(root).show_browser_window(url=wf_url, tab_id='workflow-designer')
+        open_in_app_browser(wf_url, tab_id='workflow-designer', storage_root=root)
         _emit_ui(manager, open_app='scheduler')
         return AgentReply('Opening the Visual Workflow Designer in In-App Chromium.', emotion='happy', gesture='nod')
 

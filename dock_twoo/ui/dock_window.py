@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import webbrowser
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import (
@@ -469,10 +468,23 @@ class DockWindow(QWidget):
             awake=get_keep_awake();status=awake.set_enabled(not awake.status()['enabled'])
             self._set_active_icon('keep_awake' if status['enabled'] else None)
             return
-        # Click on Settings opens the browser Web Console directly
+        # Click on Settings opens the Configuration Console directly inside In-App Chromium
         if app_id in ("settings", "console"):
-            url = f"http://{self.config.server_host}:{self.config.server_port}"
-            webbrowser.open(url)
+            from dock_twoo.browser import open_settings_in_app_browser
+
+            open_settings_in_app_browser(config=self.config)
+            return
+
+        # Any custom URL dock item also opens strictly inside In-App Chromium
+        app_item = next((a for a in self.config.apps if a.id == app_id), None)
+        if app_item is not None and app_item.action_type == "url" and app_item.url:
+            from dock_twoo.browser import open_in_app_browser
+
+            open_in_app_browser(
+                app_item.url,
+                tab_id=f"dock-{app_id}",
+                storage_root=self.config.get_storage_path(),
+            )
             return
 
         # Click on Brain summons or activates the desktop robot mini agent directly
@@ -491,8 +503,9 @@ class DockWindow(QWidget):
             self.brain_manager.show_context_menu(global_pos, self.screen_id)
             self._set_active_icon("brain" if self.brain_manager.is_mini_agent_visible() else None)
         elif app_id in ("settings", "console"):
-            url = f"http://{self.config.server_host}:{self.config.server_port}"
-            webbrowser.open(url)
+            from dock_twoo.browser import open_settings_in_app_browser
+
+            open_settings_in_app_browser(config=self.config)
 
     def _toggle_attached_window(self, app_id: str, icon_anchor: int) -> None:
         """Toggle or switch attached companion window."""

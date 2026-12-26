@@ -23,7 +23,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import urllib.parse
 import urllib.request
 import uuid
-import webbrowser
 
 from dock_twoo.scheduler import REPEATS, ScheduleStore, local_zone
 
@@ -36,9 +35,9 @@ PLATFORMS: Dict[str, Dict[str, Any]] = {
         'scheme': 'https',
         'instant_url': 'https://meet.google.com/new',
         'home_url': 'https://meet.google.com/',
-        'mac_apps': ['Google Meet.app', 'Google Chrome.app', 'Safari.app'],
-        'win_exes': ['chrome.exe', 'msedge.exe'],
-        'linux_bins': ['google-chrome', 'chromium', 'firefox', 'xdg-open'],
+        'mac_apps': ['Google Meet.app'],
+        'win_exes': [],
+        'linux_bins': [],
     },
     'teams': {
         'id': 'teams',
@@ -299,8 +298,6 @@ class MeetingConnectorManager:
                         return True, str(sub)
             return False, None
         for binary in spec.get('linux_bins', []):
-            if binary == 'xdg-open':
-                continue
             found = shutil.which(binary)
             if found:
                 return True, found
@@ -329,7 +326,7 @@ class MeetingConnectorManager:
                 'default_room_url': str(user_cfg.get('default_room_url', '')),
                 'status_label': (
                     'Connected · Native App' if (connected and installed)
-                    else ('Connected · Browser' if connected else ('Installed Locally' if installed else 'Available via Browser'))
+                    else ('Connected · In-App Chromium' if connected else ('Installed Locally' if installed else 'Available via In-App Chromium'))
                 ),
             })
         return {
@@ -396,33 +393,53 @@ class MeetingConnectorManager:
             target_url = spec['instant_url'] if (installed and prefer_native and spec['instant_url']) else (spec['home_url'] or spec['instant_url'])
 
         launch_target = to_native_deep_link(platform_id, target_url) if (installed and prefer_native) else target_url
+        is_native_protocol = launch_target.startswith(('zoommtg://', 'msteams://', 'slack://', 'webexteams://'))
 
-        if 'PYTEST_CURRENT_TEST' in os.environ:
-            return {'launched': True, 'platform': platform_id, 'target': launch_target, 'simulated': True}
+        if 'PYTEST_CURRENT_TEST' in os.environ and (is_native_protocol or (not launch_target and installed and app_path)):
+            return {
+                'launched': True,
+                'platform': platform_id,
+                'target': launch_target or app_path,
+                'in_app_browser': False,
+                'simulated': True,
+            }
 
         sys_name = platform.system().lower()
         if not launch_target and installed and app_path:
             if sys_name == 'darwin':
                 subprocess.Popen(['/usr/bin/open', app_path])
-                return {'launched': True, 'platform': platform_id, 'target': app_path}
+                return {'launched': True, 'platform': platform_id, 'target': app_path, 'in_app_browser': False}
             if sys_name == 'windows':
                 os.startfile(app_path)  # type: ignore[attr-defined]
-                return {'launched': True, 'platform': platform_id, 'target': app_path}
+                return {'launched': True, 'platform': platform_id, 'target': app_path, 'in_app_browser': False}
             subprocess.Popen([app_path])
-            return {'launched': True, 'platform': platform_id, 'target': app_path}
+            return {'launched': True, 'platform': platform_id, 'target': app_path, 'in_app_browser': False}
 
-        if launch_target.startswith(('zoommtg://', 'msteams://', 'slack://', 'webexteams://')):
+        if is_native_protocol:
             if sys_name == 'darwin':
                 subprocess.Popen(['/usr/bin/open', launch_target])
             elif sys_name == 'windows':
                 os.startfile(launch_target)  # type: ignore[attr-defined]
-            else:
-                subprocess.Popen(['xdg-open', launch_target])
-            return {'launched': True, 'platform': platform_id, 'target': launch_target}
+            elif installed and app_path:
+                subprocess.Popen([app_path, launch_target])
+            return {'launched': True, 'platform': platform_id, 'target': launch_target, 'in_app_browser': False}
 
         if launch_target:
-            webbrowser.open(launch_target)
-            return {'launched': True, 'platform': platform_id, 'target': launch_target}
+            from dock_twoo.browser import open_in_app_browser
+
+            res = open_in_app_browser(
+                launch_target,
+                tab_id=f'meeting-{platform_id}',
+                storage_root=self.root.parent,
+            )
+            return {
+                'launched': True,
+                'in_app_browser': True,
+                'platform': platform_id,
+                'target': launch_target,
+                'tab_id': res.get('tab_id', ''),
+                'simulated': bool(res.get('simulated') or res.get('offscreen')),
+            }
 
         raise ValueError('No meeting join URL or local app target was supplied.')
 

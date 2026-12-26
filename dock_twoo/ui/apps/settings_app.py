@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import webbrowser
 from typing import Optional
 
 from PySide6.QtCore import Qt
@@ -50,14 +49,14 @@ class SettingsAppWidget(BaseAttachedApp):
         b_layout.addWidget(b_title)
 
         b_desc = QLabel(
-            "Open the full interactive browser console to customize dock edges, standardize icon sizes, manage themes, colors, and attached drawers.",
+            "Open the full interactive configuration console inside Dock T(w)oo's In-App Chromium browser to customize dock edges, themes, voice models, Chromium Vault auto-login, and workflows.",
             banner,
         )
         b_desc.setWordWrap(True)
         b_desc.setStyleSheet("font-size: 11px; color: #cbd5e1; line-height: 1.4;")
         b_layout.addWidget(b_desc)
 
-        open_btn = QPushButton("🚀 Open Web Console in Browser", banner)
+        open_btn = QPushButton("🚀 Open Settings in In-App Chromium", banner)
         open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         open_btn.setStyleSheet(
             f"""
@@ -115,5 +114,6 @@ class SettingsAppWidget(BaseAttachedApp):
         self.content_layout.addStretch()
 
     def _open_web_console(self) -> None:
-        url = f"http://{self.config.server_host}:{self.config.server_port}"
-        webbrowser.open(url)
+        from dock_twoo.browser import open_settings_in_app_browser
+
+        open_settings_in_app_browser(config=self.config)

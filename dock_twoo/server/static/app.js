@@ -84,6 +84,11 @@ const vaultClearClipboard = document.getElementById('vaultClearClipboard');
 const vaultMaskToggle = document.getElementById('vaultMaskToggle');
 const vaultBiometricToggle = document.getElementById('vaultBiometricToggle');
 
+// In-App Chromium Browser Controls
+const browserHomeUrl = document.getElementById('browserHomeUrl');
+const browserAutoSaveLoginsToggle = document.getElementById('browserAutoSaveLoginsToggle');
+const browserBlockTrackersToggle = document.getElementById('browserBlockTrackersToggle');
+
 // Apps List & Preview Controls
 const appsList = document.getElementById('appsList');
 const desktopMockup = document.getElementById('desktopMockup');
@@ -92,26 +97,56 @@ const mockupAttached = document.getElementById('mockupAttached');
 const mockupIcons = document.getElementById('mockupIcons');
 const previewEdgeLabel = document.getElementById('previewEdgeLabel');
 
-// Navigation Tab Switching
+// Navigation Tab Switching & URL Hash Deep-Linking (#brain, #workflows, #browser, #vault, etc.)
+function activatePageById(targetPageId) {
+  if (!targetPageId) return false;
+  const matchedNav = Array.from(navItems).find(n => n.dataset.page === targetPageId);
+  const matchedView = document.getElementById(targetPageId);
+  if (!matchedNav || !matchedView) return false;
+
+  navItems.forEach(nav => nav.classList.remove('active'));
+  matchedNav.classList.add('active');
+  pageViews.forEach(view => view.classList.toggle('active', view.id === targetPageId));
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
+}
+
+function activatePageFromHash() {
+  const raw = (window.location.hash || '').replace(/^#/, '').trim().toLowerCase();
+  if (!raw) return;
+  const aliasMap = {
+    placement: 'page-placement',
+    appearance: 'page-appearance',
+    desktop: 'page-desktop',
+    drawers: 'page-drawers',
+    dashboard: 'page-dashboard',
+    brain: 'page-brain',
+    voice: 'page-brain',
+    tasks: 'page-tasks',
+    notes: 'page-notes',
+    vault: 'page-vault',
+    workflows: 'page-workflows',
+    browser: 'page-workflows',
+    chromium: 'page-workflows',
+    apps: 'page-apps',
+    storage: 'page-storage',
+    about: 'page-about',
+  };
+  const pageId = raw.startsWith('page-') ? raw : (aliasMap[raw] || `page-${raw}`);
+  activatePageById(pageId);
+}
+
 navItems.forEach(item => {
   item.addEventListener('click', () => {
     const targetPageId = item.dataset.page;
-    if (!targetPageId) return;
-
-    navItems.forEach(nav => nav.classList.remove('active'));
-    item.classList.add('active');
-
-    pageViews.forEach(view => {
-      if (view.id === targetPageId) {
-        view.classList.add('active');
-      } else {
-        view.classList.remove('active');
-      }
-    });
-
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (activatePageById(targetPageId)) {
+      const slug = targetPageId.replace(/^page-/, '');
+      history.replaceState(null, '', `#${slug}`);
+    }
   });
 });
+
+window.addEventListener('hashchange', activatePageFromHash);
 
 // Toggle Live Preview
 if (togglePreviewBtn) {
@@ -259,6 +294,12 @@ function initForm(cfg) {
   if (vaultClearClipboard) vaultClearClipboard.value = vaultCfg.clear_clipboard_seconds !== undefined ? vaultCfg.clear_clipboard_seconds : '30';
   if (vaultMaskToggle) vaultMaskToggle.checked = (vaultCfg.mask_passwords_by_default !== false);
   if (vaultBiometricToggle) vaultBiometricToggle.checked = (vaultCfg.biometric_unlock !== false);
+
+  // 7b. In-App Chromium Browser Settings
+  const browserCfg = cfg.app_settings.browser || {};
+  if (browserHomeUrl) browserHomeUrl.value = browserCfg.home_url || 'https://www.google.com';
+  if (browserAutoSaveLoginsToggle) browserAutoSaveLoginsToggle.checked = (browserCfg.auto_save_logins !== false);
+  if (browserBlockTrackersToggle) browserBlockTrackersToggle.checked = (browserCfg.block_ads_and_trackers !== false);
 
   // 8. Apps List
   renderAppsList(cfg.apps || []);
@@ -643,6 +684,7 @@ function ensureAppSettings() {
   if (!currentConfig.app_settings.notes) currentConfig.app_settings.notes = {};
   if (!currentConfig.app_settings.brain) currentConfig.app_settings.brain = {};
   if (!currentConfig.app_settings.vault) currentConfig.app_settings.vault = {};
+  if (!currentConfig.app_settings.browser) currentConfig.app_settings.browser = {};
 }
 
 if (notesDefaultTitle) {
@@ -783,6 +825,31 @@ if (vaultBiometricToggle) {
   });
 }
 
+// Individual App Settings: In-App Chromium Browser
+if (browserHomeUrl) {
+  browserHomeUrl.addEventListener('change', (e) => {
+    ensureAppSettings();
+    currentConfig.app_settings.browser.home_url = e.target.value.trim() || 'https://www.google.com';
+    autoSave();
+  });
+}
+
+if (browserAutoSaveLoginsToggle) {
+  browserAutoSaveLoginsToggle.addEventListener('change', (e) => {
+    ensureAppSettings();
+    currentConfig.app_settings.browser.auto_save_logins = e.target.checked;
+    autoSave();
+  });
+}
+
+if (browserBlockTrackersToggle) {
+  browserBlockTrackersToggle.addEventListener('change', (e) => {
+    ensureAppSettings();
+    currentConfig.app_settings.browser.block_ads_and_trackers = e.target.checked;
+    autoSave();
+  });
+}
+
 // System Actions
 const openNotesFolderBtn = document.getElementById('openNotesFolderBtn');
 if (openNotesFolderBtn) {
@@ -854,9 +921,194 @@ function showToast(msg, isError = false) {
 }
 
 // Initial Load
+activatePageFromHash();
 loadConfig();
 initBrainConsole();
 initStorageConsole();
+initChromiumConsole();
+
+// In-App Chromium & Vault Auto-Login Settings Module
+async function initChromiumConsole() {
+  const badgeEl = document.getElementById('chromiumEngineBadge');
+  const profilePathEl = document.getElementById('chromiumProfilePath');
+  const vaultCountBadge = document.getElementById('chromiumVaultCountBadge');
+  const vaultSitesList = document.getElementById('settingsVaultSitesList');
+  const addVaultForm = document.getElementById('settingsAddVaultSiteForm');
+  const clearHistoryBtn = document.getElementById('clearBrowserHistoryBtn');
+  const openHomeBtn = document.getElementById('openChromiumHomeBtn');
+  const openDesignerTabBtn = document.getElementById('openDesignerInAppTabBtn');
+  const localHeaders = { 'Content-Type': 'application/json', 'X-Brain-Request': 'local' };
+
+  async function refreshBrowserStatus() {
+    try {
+      const res = await fetch('/api/browser', { headers: { 'X-Brain-Request': 'local' } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (badgeEl) {
+        badgeEl.textContent = `Open-Source Chromium ${data.chromium_version || 'Embedded'} · Persistent Profile`;
+      }
+      if (profilePathEl && data.profile_dir) {
+        const visitsCount = Array.isArray(data.recent_visits) ? data.recent_visits.length : 0;
+        profilePathEl.textContent = `Profile: ${data.profile_dir} · Recent visits: ${visitsCount}`;
+      }
+      const sites = Array.isArray(data.saved_vault_sites) ? data.saved_vault_sites : [];
+      if (vaultCountBadge) vaultCountBadge.textContent = `${sites.length} saved`;
+      if (vaultSitesList) {
+        vaultSitesList.replaceChildren();
+        if (!sites.length) {
+          const empty = document.createElement('div');
+          empty.style.cssText = 'font-size:12.5px;color:var(--text-muted, #94a3b8);padding:10px 12px;border:1px dashed rgba(255,255,255,0.12);border-radius:10px;';
+          empty.textContent = 'No web credentials saved in Vault yet. Add a site login below or sign into any website inside In-App Chromium.';
+          vaultSitesList.appendChild(empty);
+        } else {
+          sites.forEach(site => {
+            const row = document.createElement('div');
+            row.className = 'toggle-card-item';
+            row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 12px;border:1px solid rgba(255,255,255,0.1);border-radius:10px;';
+
+            const meta = document.createElement('div');
+            const titleEl = document.createElement('strong');
+            titleEl.style.display = 'block';
+            titleEl.textContent = site.title || site.domain || 'Saved Site';
+            const subEl = document.createElement('span');
+            subEl.style.cssText = 'font-size:12px;color:var(--text-muted, #94a3b8);';
+            subEl.textContent = [site.domain, site.username].filter(Boolean).join(' · ');
+            meta.append(titleEl, subEl);
+
+            const actions = document.createElement('div');
+            actions.style.cssText = 'display:flex;align-items:center;gap:8px;';
+
+            const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'btn btn-secondary';
+            toggleBtn.textContent = site.auto_login !== false ? 'Auto-Login: On' : 'Auto-Login: Off';
+            toggleBtn.addEventListener('click', async () => {
+              try {
+                const r = await fetch('/api/browser/vault', {
+                  method: 'POST',
+                  headers: localHeaders,
+                  body: JSON.stringify({ action: 'set_auto_login', id: site.id, enabled: !(site.auto_login !== false) }),
+                });
+                const out = await r.json();
+                if (!r.ok || !out.success) throw new Error(out.error || 'Could not update auto-login');
+                showToast(`Auto-login ${out.credential.auto_login ? 'enabled' : 'disabled'} for ${site.domain || site.title}`);
+                await refreshBrowserStatus();
+              } catch (err) {
+                showToast(err.message, true);
+              }
+            });
+
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'btn btn-secondary';
+            openBtn.textContent = 'Open in Tab';
+            openBtn.addEventListener('click', async () => {
+              const targetUrl = site.url || (site.domain ? `https://${site.domain}` : '');
+              if (!targetUrl) return;
+              try {
+                await fetch('/api/browser/open', {
+                  method: 'POST',
+                  headers: localHeaders,
+                  body: JSON.stringify({ url: targetUrl, show_window: true }),
+                });
+                showToast(`Opened ${site.domain || targetUrl} in In-App Chromium`);
+              } catch (err) {
+                showToast(err.message, true);
+              }
+            });
+
+            actions.append(toggleBtn, openBtn);
+            row.append(meta, actions);
+            vaultSitesList.appendChild(row);
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Could not load browser status:', err);
+    }
+  }
+
+  if (addVaultForm) {
+    addVaultForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const urlVal = document.getElementById('vaultSiteUrlInput')?.value.trim() || '';
+      const titleVal = document.getElementById('vaultSiteTitleInput')?.value.trim() || '';
+      const userVal = document.getElementById('vaultSiteUserInput')?.value.trim() || '';
+      const passEl = document.getElementById('vaultSitePassInput');
+      const passVal = passEl ? passEl.value : '';
+      const autoVal = document.getElementById('vaultSiteAutoLoginInput')?.checked !== false;
+      try {
+        const res = await fetch('/api/browser/vault', {
+          method: 'POST',
+          headers: localHeaders,
+          body: JSON.stringify({ url: urlVal, title: titleVal, username: userVal, password: passVal, auto_login: autoVal }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Could not save Vault credential');
+        if (passEl) passEl.value = '';
+        showToast(`Saved encrypted login for ${data.credential.domain} in Vault`);
+        await refreshBrowserStatus();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  if (clearHistoryBtn) {
+    clearHistoryBtn.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/browser/settings', {
+          method: 'POST',
+          headers: localHeaders,
+          body: JSON.stringify({ clear_history: true }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Could not clear history');
+        showToast('Cleared In-App Chromium visit history');
+        await refreshBrowserStatus();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  if (openHomeBtn) {
+    openHomeBtn.addEventListener('click', async () => {
+      const targetUrl = (browserHomeUrl && browserHomeUrl.value.trim()) || 'https://www.google.com';
+      try {
+        await fetch('/api/browser/open', {
+          method: 'POST',
+          headers: localHeaders,
+          body: JSON.stringify({ url: targetUrl, show_window: true }),
+        });
+        showToast('Opened Home tab in In-App Chromium');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  if (openDesignerTabBtn) {
+    openDesignerTabBtn.addEventListener('click', async () => {
+      try {
+        await fetch('/api/browser/open', {
+          method: 'POST',
+          headers: localHeaders,
+          body: JSON.stringify({
+            url: `${window.location.origin}/workflows.html`,
+            tab_id: 'workflow-designer',
+            show_window: true,
+          }),
+        });
+        showToast('Focused Visual Workflow Designer tab in In-App Chromium');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  await refreshBrowserStatus();
+}
 
 // Global Storage & Data Management Console Module
 async function initStorageConsole() {
