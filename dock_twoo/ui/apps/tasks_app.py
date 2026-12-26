@@ -82,7 +82,6 @@ class TasksAppWidget(BaseAttachedApp):
         self.timer = QTimer(self)
         self.timer.setInterval(2500)
         self.timer.timeout.connect(self._poll)
-        self.timer.start()
         self.refresh()
 
     def _button(self, text, callback, primary=False):
@@ -373,6 +372,14 @@ class TasksAppWidget(BaseAttachedApp):
 
     def _poll(self):
         if self.isVisible() and self.stack.currentWidget() == self.overview: self.refresh()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.timer.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.timer.stop()
 
     def load_more(self):
         self._limit += 100

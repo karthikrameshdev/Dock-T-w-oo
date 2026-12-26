@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-import threading
-import re
+import os
 from pathlib import Path
+import re
+import threading
+
+
+def _optimal_onnx_threads() -> int:
+    return min(4, max(1, (os.cpu_count() or 2) // 2))
 
 
 class LocalRecognizer:
@@ -22,6 +27,7 @@ class LocalRecognizer:
         self._recognizer = None
         self._load_lock = threading.Lock()
         self._inference_lock = threading.Lock()
+        self.num_threads = _optimal_onnx_threads()
 
     @property
     def ready(self) -> bool:
@@ -50,7 +56,7 @@ class LocalRecognizer:
                 self._recognizer = sherpa_onnx.OfflineRecognizer.from_whisper(
                     tokens=str(folder / self.TOKENS), encoder=str(folder / self.ENCODER),
                     decoder=str(folder / self.DECODER), language="en", task="transcribe",
-                    num_threads=1, decoding_method="greedy_search", provider="cpu",
+                    num_threads=self.num_threads, decoding_method="greedy_search", provider="cpu",
                 )
                 self.state, self.error = "ready", ""
                 return True
@@ -69,7 +75,8 @@ class LocalRecognizer:
         with self._inference_lock:
             # The assistant may have closed between the initial ready check
             # and this lock. Never use a released native recognizer.
-            if self._recognizer is None:return ''
+            if self._recognizer is None:
+                return ''
             # Whisper has a finite context. Decode long statements in overlapping
             # windows, retaining the full statement instead of its first 30 sec.
             transcripts = []
@@ -94,12 +101,16 @@ class LocalRecognizer:
 
     def release_if_idle(self) -> bool:
         """Release resident weights only when neither load nor decode is active."""
-        if not self._load_lock.acquire(blocking=False):return False
+        if not self._load_lock.acquire(blocking=False):
+            return False
         try:
-            if not self._inference_lock.acquire(blocking=False):return False
+            if not self._inference_lock.acquire(blocking=False):
+                return False
             try:
                 self._recognizer = None
                 self.state, self.error = 'not started', ''
                 return True
-            finally:self._inference_lock.release()
-        finally:self._load_lock.release()
+            finally:
+                self._inference_lock.release()
+        finally:
+            self._load_lock.release()

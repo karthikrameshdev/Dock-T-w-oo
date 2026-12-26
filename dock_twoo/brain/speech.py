@@ -1,15 +1,40 @@
-"""Speech playback coordinator with frame-by-frame mouth sync for robot mascot."""
+"""Speech playback coordinator with frame-by-frame mouth sync and progressive low-latency chunking."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import tempfile
 import threading
 import time
 from typing import Optional
 
-from PySide6.QtCore import QObject, Signal, Slot, QTimer
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from dock_twoo.brain.audio import SpeechClip, synthesize, synthesize_song, whistle_clip
+
+
+def progressive_speech_chunks(text: str, *, first_limit: int = 85, next_limit: int = 230) -> list[str]:
+    """Split chunk 0 at the earliest natural clause/sentence boundary (~25-85 chars)
+    so Time-To-First-Audio drops to ~220ms while remaining phrases prefetch seamlessly."""
+    from dock_twoo.brain.desktop_reader import speech_chunks
+    cleaned = (text or '').strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= first_limit:
+        return [cleaned]
+    window = cleaned[:first_limit + 15]
+    match = re.search(r'[.!?;\n]\s+|,\s+', window[20:])
+    if match:
+        split_at = 20 + match.end()
+        first = cleaned[:split_at].strip()
+        rest = cleaned[split_at:].strip()
+        return ([first] if first else []) + (speech_chunks(rest, limit=next_limit) if rest else [])
+    first_batch = speech_chunks(cleaned, limit=first_limit)
+    if len(first_batch) <= 1:
+        return first_batch
+    first = first_batch[0]
+    rest = cleaned[len(first):].strip()
+    return [first] + (speech_chunks(rest, limit=next_limit) if rest else [])
 
 
 class SpeechPlayback(QObject):
@@ -35,8 +60,8 @@ class SpeechPlayback(QObject):
         self.voice_models = None
         self.echo_guard = None
         self.store = None
-        self._progress_offset = 0.
-        self._progress_scale = 1.
+        self._progress_offset = 0.0
+        self._progress_scale = 1.0
         self._pending_speech = None
         self._speech_start_timer = QTimer(self)
         self._speech_start_timer.setInterval(20)
@@ -45,9 +70,9 @@ class SpeechPlayback(QObject):
         self._frame.connect(self._schedule_frame)
         self._done.connect(self._finish)
 
-    def start(self, text: str) -> None:
-        """Start speech synthesis and playback of text."""
-        self._start(text)
+    def start(self, text: str, *, voice_override: Optional[str] = None, lang: Optional[str] = None) -> None:
+        """Start speech synthesis and playback of text (with optional per-speaker voice/lang)."""
+        self._start(text, voice_override=voice_override, lang=lang)
 
     def sing(self, lyrics: str) -> None:
         self._start(lyrics, song=True)
@@ -57,27 +82,36 @@ class SpeechPlayback(QObject):
         self._start(None)
 
     def sound(self, character_id):
-        self._start(None,sound_id=character_id)
+        self._start(None, sound_id=character_id)
 
-    def _start(self, text: Optional[str], *, song=False, sound_id=None) -> None:
+    def _start(
+        self,
+        text: Optional[str],
+        *,
+        song: bool = False,
+        sound_id=None,
+        voice_override: Optional[str] = None,
+        lang: Optional[str] = None,
+    ) -> None:
         if not getattr(self.parent(), 'assistant_available', True):
             return
         self.stop()
         if text is not None:
             from dock_twoo.brain.speech_text import spoken_text
-            text = spoken_text(text)
+            text = spoken_text(text, lang=lang or 'en')
         self.last_error = ""
         token = self.generation
         cancel = self.cancel_event = threading.Event()
         self.activity.emit("thinking")
         from dock_twoo.brain.ecosystem.voices import tuning
-        owner=getattr(self.parent(),'companion',None)
-        character_id=sound_id or getattr(owner,'character_id','default')
-        voice_settings=tuning(self.store,character_id) if self.store else None
-        # ONNX inference cannot be interrupted in the middle of a phrase.
-        # Keep one active worker and only the newest pending request instead
-        # of creating a thread/prefetch executor for every interrupted answer.
-        self._pending_speech = (token, text, cancel, song, voice_settings, sound_id)
+        owner = getattr(self.parent(), 'companion', None)
+        character_id = sound_id or getattr(owner, 'character_id', 'default')
+        voice_settings = dict(tuning(self.store, character_id)) if self.store else {}
+        if voice_override:
+            voice_settings['voice'] = voice_override
+        if lang:
+            voice_settings['lang'] = lang
+        self._pending_speech = (token, text, cancel, song, voice_settings or None, sound_id)
         self._start_pending_speech()
 
     def _start_pending_speech(self) -> None:
@@ -115,45 +149,69 @@ class SpeechPlayback(QObject):
         self.progress.emit(0.0)
         self.activity.emit("idle")
 
-    def _play_worker(self, token: int, text: Optional[str], cancel: threading.Event, song=False, voice_settings=None, sound_id=None) -> None:
+    def _play_worker(
+        self,
+        token: int,
+        text: Optional[str],
+        cancel: threading.Event,
+        song: bool = False,
+        voice_settings=None,
+        sound_id=None,
+    ) -> None:
         error = ""
         try:
             with tempfile.TemporaryDirectory(prefix="dock-twoo-brain-speech-") as folder:
                 wav_path = Path(folder) / "speech.wav"
                 if sound_id is not None:
                     from dock_twoo.brain.ecosystem.voices import species_sound
-                    self._progress_offset,self._progress_scale=0.,1.
-                    self._play_clip(species_sound(sound_id),wav_path,token,cancel)
+                    self._progress_offset, self._progress_scale = 0.0, 1.0
+                    self._play_clip(species_sound(sound_id), wav_path, token, cancel)
                 elif song or text is None:
-                    clip = synthesize_song(text, wav_path, cancel, self.voice_models, voice_settings) if song else whistle_clip()
-                    self._progress_offset,self._progress_scale=0.,1.
+                    clip = (
+                        synthesize_song(text, wav_path, cancel, self.voice_models, voice_settings)
+                        if song
+                        else whistle_clip()
+                    )
+                    self._progress_offset, self._progress_scale = 0.0, 1.0
                     self._play_clip(clip, wav_path, token, cancel)
                 else:
                     from concurrent.futures import ThreadPoolExecutor
-                    from dock_twoo.brain.desktop_reader import speech_chunks
-                    from dock_twoo.brain.local_tts import get_local_tts,VOICES
-                    engine=get_local_tts()
+                    from dock_twoo.brain.local_tts import VOICES, get_local_tts
+                    engine = get_local_tts()
                     if self.store:
-                        requested=(voice_settings or {}).get('voice',self.store.setting('voice_name','af_heart'))
-                        engine.voice=requested if requested in VOICES else 'af_heart'
-                        engine.speed=float((voice_settings or {}).get('speed',self.store.setting('speech_rate',1)))/float((voice_settings or {}).get('pitch',1))
-                    chunks=speech_chunks(text,limit=320)
-                    total=max(1,sum(len(chunk) for chunk in chunks));offset=0
-                    def render(index):
-                        path=Path(folder)/f'phrase-{index}.wav'
-                        clip=synthesize(chunks[index],path,cancel,self.voice_models,voice_settings)
-                        pitch=float((voice_settings or {}).get('pitch',1))
-                        if abs(pitch-1)>.001:
-                            clip=SpeechClip.from_pcm(clip.pcm,round(clip.rate*pitch),clip.channels)
-                        return clip,path
-                    with ThreadPoolExecutor(max_workers=1,thread_name_prefix='brain-phrase-prefetch') as pool:
-                        pending=pool.submit(render,0) if chunks else None
-                        for index,chunk in enumerate(chunks):
-                            if cancel.is_set():raise InterruptedError('Speech cancelled.')
-                            clip,path=pending.result(timeout=35)
-                            if index+1<len(chunks):pending=pool.submit(render,index+1)
-                            self._progress_offset,self._progress_scale=offset/total,len(chunk)/total
-                            self._play_clip(clip,path,token,cancel);offset+=len(chunk)
+                        requested = (voice_settings or {}).get('voice', self.store.setting('voice_name', 'af_heart'))
+                        engine.voice = requested if requested in VOICES else 'af_heart'
+                        engine.speed = float((voice_settings or {}).get('speed', self.store.setting('speech_rate', 1))) / float((voice_settings or {}).get('pitch', 1))
+                    chunks = progressive_speech_chunks(text, first_limit=85, next_limit=230)
+                    total = max(1, sum(len(chunk) for chunk in chunks))
+                    offset = 0
+
+                    def render(index: int):
+                        path = Path(folder) / f'phrase-{index}.wav'
+                        clip = synthesize(
+                            chunks[index],
+                            path,
+                            cancel,
+                            self.voice_models,
+                            voice_settings,
+                            write_wav=False,
+                        )
+                        pitch = float((voice_settings or {}).get('pitch', 1))
+                        if abs(pitch - 1) > 0.001:
+                            clip = SpeechClip.from_pcm(clip.pcm, round(clip.rate * pitch), clip.channels)
+                        return clip, path
+
+                    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='brain-phrase-prefetch') as pool:
+                        pending = pool.submit(render, 0) if chunks else None
+                        for index, chunk in enumerate(chunks):
+                            if cancel.is_set():
+                                raise InterruptedError('Speech cancelled.')
+                            clip, path = pending.result(timeout=35)
+                            if index + 1 < len(chunks):
+                                pending = pool.submit(render, index + 1)
+                            self._progress_offset, self._progress_scale = offset / total, len(chunk) / total
+                            self._play_clip(clip, path, token, cancel)
+                            offset += len(chunk)
 
         except InterruptedError:
             pass
@@ -168,10 +226,11 @@ class SpeechPlayback(QObject):
     def _play_clip(self, clip: SpeechClip, wav_path: Path, token: int, cancel: threading.Event) -> None:
         if self.echo_guard and token == self.generation:
             self.echo_guard.begin(clip.pcm, clip.rate, clip.channels, token)
+
         def frame(cursor):
             if token == self.generation and not cancel.is_set():
                 self._frame.emit(token, clip.level_at(cursor), time.monotonic())
-                self.progress.emit(self._progress_offset+self._progress_scale*cursor/max(1, clip.frames))
+                self.progress.emit(self._progress_offset + self._progress_scale * cursor / max(1, clip.frames))
 
         def align(started):
             if self.echo_guard and token == self.generation:

@@ -1,7 +1,8 @@
 """Local display-text to spoken-text normalization, shared by every TTS path.
 
 Formatting is silent; sentence punctuation remains as prosody. Symbols carrying
-meaning (currency, percentages and arithmetic) become words rather than labels.
+meaning (currency, percentages and arithmetic) become words rather than labels
+for English narration, while non-English target languages preserve native symbols.
 The original document, model response and activity history are never changed.
 """
 import html
@@ -68,7 +69,7 @@ def _currency(match):
     return ('minus ' if '-' in (match['sign'] + match['inner']) else '') + spoken
 
 
-def spoken_text(text: str) -> str:
+def spoken_text(text: str, lang: str = 'en') -> str:
     """Normalize whole text before phrase chunking; safe to apply repeatedly."""
     if not isinstance(text, str):
         raise TypeError('Speech text must be a string.')
@@ -82,22 +83,24 @@ def spoken_text(text: str) -> str:
     text = re.sub(r'^\s*(?:[-*_]\s*){3,}$', '', text, flags=re.M)
     text = re.sub(r'^\s*(?:#{1,6}\s+|>\s*|[-+*•●]\s+)', '', text, flags=re.M)
     text = re.sub(r'\[[ xX]\]\s*', '', text)
-    text = _AMOUNT.sub(_currency, text)
-    text = re.sub(r'(?<=\d)\s*%', ' percent', text)
-    text = re.sub(r'\bC\+\+', 'C plus plus', text)
-    text = re.sub(r'\bC#', 'C sharp', text)
-    text = re.sub(r'(?<=\d)\s*\*\s*(?=\d)', ' times ', text)
-    for symbol, meaning in (('&', ' and '), ('×', ' times '), ('÷', ' divided by '),
-                            ('±', ' plus or minus '), ('≤', ' less than or equal to '),
-                            ('≥', ' greater than or equal to '), ('≠', ' not equal to '),
-                            ('=', ' equals '), ('+', ' plus ')):
-        text = text.replace(symbol, meaning)
+    is_english = (lang or 'en').lower().startswith('en')
+    if is_english:
+        text = _AMOUNT.sub(_currency, text)
+        text = re.sub(r'(?<=\d)\s*%', ' percent', text)
+        text = re.sub(r'\bC\+\+', 'C plus plus', text)
+        text = re.sub(r'\bC#', 'C sharp', text)
+        text = re.sub(r'(?<=\d)\s*\*\s*(?=\d)', ' times ', text)
+        for symbol, meaning in (('&', ' and '), ('×', ' times '), ('÷', ' divided by '),
+                                ('±', ' plus or minus '), ('≤', ' less than or equal to '),
+                                ('≥', ' greater than or equal to '), ('≠', ' not equal to '),
+                                ('=', ' equals '), ('+', ' plus ')):
+            text = text.replace(symbol, meaning)
     text = text.translate(str.maketrans({'’': "'", '‘': "'", '—': ', ', '–': ', ',
                                         '…': '...', '|': ', ', '(': ', ', ')': ', '}))
     # These marks are formatting, not spoken words. Keep sentence boundaries,
     # decimals, grouping commas, apostrophes and word hyphens for the TTS engine.
     text = text.replace('`', '').replace('*', '').replace('~', '').replace('_', ' ')
-    text = ''.join(c if c in ".,!?;:'-\n" or c.isspace() or unicodedata.category(c)[0] not in 'PS'
+    text = ''.join(c if c in ".,!?;:'-¿¡。、！？\n" or c.isspace() or unicodedata.category(c)[0] not in 'PS'
                    else ' ' for c in text)
     lines = []
     for line in text.split('\n'):

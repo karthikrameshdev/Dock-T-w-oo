@@ -38,6 +38,7 @@ class BrainManager(QObject, BrainSessions, AssistantLifecycle):
     app_open_requested = Signal(str)
     app_data_changed = Signal(str)
     tasks_view_requested = Signal(object)
+    summary_view_requested = Signal(object)
     visibility_changed = Signal(bool)
 
     # Thread-safe dispatch signals for mascot updates from worker threads
@@ -206,6 +207,8 @@ class BrainManager(QObject, BrainSessions, AssistantLifecycle):
         if start_services and not self.assistant_closed:
             if self.listening_mode != 'off':self.shortcut_listener.start()
             get_local_tts().start()
+            from dock_twoo.brain.security.privacy import _entities as _privacy_entities
+            _privacy_entities.start()
 
         if self.assistant_available and self.store.setting("companion_visible", True):
             self.show_mini_agent()
@@ -657,6 +660,8 @@ class BrainManager(QObject, BrainSessions, AssistantLifecycle):
         self._publish_response(reply)
         if getattr(reply, 'tasks_query', None) is not None:
             self.tasks_view_requested.emit({'filters': reply.tasks_query, 'summary': str(reply)})
+        if getattr(reply, 'summary_query', None) is not None:
+            self.summary_view_requested.emit(reply.summary_query)
         self.animation_director.respond(reply)
         if self.reader.active:
             return
@@ -679,7 +684,12 @@ class BrainManager(QObject, BrainSessions, AssistantLifecycle):
                 if document.stat().st_size <= 500000:
                     content = document.read_text(encoding='utf-8', errors='replace')
                     spoken += '\n\n' + content
-            self.speech.start(spoken)
+            v_ovr = getattr(reply, 'voice_override', None)
+            l_ovr = getattr(reply, 'tts_lang', None)
+            if v_ovr or l_ovr:
+                self.speech.start(spoken, voice_override=v_ovr, lang=l_ovr)
+            else:
+                self.speech.start(spoken)
 
     def _on_turn_complete(self, user_text):
         def accept():

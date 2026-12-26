@@ -54,7 +54,18 @@ class AgentNotifications(QObject):
             self.label.setTextFormat(Qt.TextFormat.PlainText)
             self.label.setWordWrap(True)
             layout.addWidget(self.label)
-        screen = self.manager.companion.assigned_screen or self.manager.companion.screen()
+        from PySide6.QtGui import QGuiApplication
+        try:
+            import shiboken6
+            comp = self.manager.companion
+            if comp is None or not shiboken6.isValid(comp):
+                screen = QGuiApplication.primaryScreen()
+            else:
+                screen = comp.assigned_screen or comp.screen()
+        except RuntimeError:
+            screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
         area = screen.availableGeometry()
         self.card.setFixedWidth(min(430, max(180, area.width() - 32)))
         self.lines.append(str(text)[:240])

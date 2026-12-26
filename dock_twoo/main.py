@@ -113,6 +113,9 @@ def main() -> int:
     from dock_twoo.keep_awake import get_keep_awake
     try:get_keep_awake().bind(config_mgr)
     except Exception as exc:brain.notifications.show('Could not restore Keep Live: '+str(exc))
+    from dock_twoo.tracer import get_system_tracer
+    tracer = get_system_tracer(config_mgr)
+    app.aboutToQuit.connect(tracer.stop)
     app.aboutToQuit.connect(brain.shutdown)
     app.aboutToQuit.connect(lambda:print("[Dock T(w)oo] Clean application shutdown",flush=True))
 

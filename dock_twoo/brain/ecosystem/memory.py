@@ -154,11 +154,13 @@ class AdaptiveMemory:
         with self.db() as db:
             checkpoint=db.execute('SELECT * FROM checkpoints WHERE scope=?',(scope,)).fetchone()
             parts=json.loads(scope);parts[-1]='global';global_scope=json.dumps(parts,separators=(',',':'))
-            rows=db.execute("SELECT rule,value,scope FROM preferences WHERE scope IN (?,?) AND status='confirmed' AND (expires=0 OR expires>strftime('%s','now')) ORDER BY updated LIMIT 30",(global_scope,scope)).fetchall()
+            work_parts=list(parts);work_parts[-1]='work';work_scope=json.dumps(work_parts,separators=(',',':'))
+            rows=db.execute("SELECT rule,value,scope FROM preferences WHERE scope IN (?,?,?) AND status='confirmed' AND (expires=0 OR expires>strftime('%s','now')) ORDER BY updated LIMIT 30",(global_scope,work_scope,scope)).fetchall()
             resolved={row['rule']:row['value'] for row in rows if row['scope']==global_scope}
+            resolved.update({row['rule']:row['value'] for row in rows if row['scope']==work_scope})
             resolved.update({row['rule']:row['value'] for row in rows if row['scope']==scope})
             prefs=list(resolved.values())[-12:]
-            episodes=[dict(row) for row in db.execute('SELECT * FROM episodes WHERE scope=? ORDER BY at DESC LIMIT 80',(scope,))]
+            episodes=[dict(row) for row in db.execute('SELECT * FROM episodes WHERE scope IN (?,?) ORDER BY at DESC LIMIT 80',(scope,work_scope))]
         summary=self.compact(history,query,4200)
         if not summary and checkpoint:summary=checkpoint['summary'][:4200]
         evidence=sorted(episodes,key=lambda row:self._score(row['text'],query)+.05*row['salience'],reverse=True)[:3]

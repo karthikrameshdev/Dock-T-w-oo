@@ -106,7 +106,10 @@ def test_dock_window_toggle_and_active_state(qtbot, qapp, tmp_path):
     assert "settings" in dock._icon_buttons
     assert "brain" in dock._icon_buttons
     assert "scheduler" in dock._icon_buttons
-    assert len(dock._icon_buttons) == 9
+    assert "meetings" in dock._icon_buttons
+    assert "summary" in dock._icon_buttons
+    assert "tracer" in dock._icon_buttons
+    assert len(dock._icon_buttons) == 12
     assert "tasks" in dock._icon_buttons and "keep_awake" in dock._icon_buttons
 
     # Simulate clicking notes icon

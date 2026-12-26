@@ -13,6 +13,9 @@ from dock_twoo.ui.workspace import get_workspace_tokens, workspace_styles
 DESCRIPTIONS = {
     'notes': 'A clear space for your ideas.',
     'tasks': 'Your work, organized by day.',
+    'summary': 'Cross-workspace work & focus summary.',
+    'tracer': 'Active foreground window analytics.',
+    'meetings': 'Connected local apps, organized by date.',
     'scheduler': 'Make time for what matters.',
     'vault': 'Your private, encrypted workspace.',
     'dashboard': 'Understand your agent model usage.',

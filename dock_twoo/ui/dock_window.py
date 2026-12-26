@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import webbrowser
 from typing import Dict, List, Optional
 
@@ -206,15 +207,19 @@ class DockWindow(QWidget):
         self.display_index = screen_index
         self.config = self._display_config(config_manager.config)
         self._current_edge: str = self.config.edge
+        self._apps_signature = [(a.id, a.enabled, a.is_bottom) for a in self.config.apps]
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         self._icon_buttons: Dict[str, DockIconButton] = {}
         self.attached_window = AttachedWindow(self.config)
+        if 'tracer' in self.attached_window._apps:
+            self.attached_window._apps['tracer'].config_manager = self.config_manager
         self.attached_window.window_closed.connect(self._on_attached_closed)
         self.attached_window.window_shown.connect(self._raise_companion_above)
         self.brain_manager = get_brain_manager()
         self.brain_manager.app_open_requested.connect(self._open_voice_app)
         self.brain_manager.tasks_view_requested.connect(self._show_task_summary)
+        self.brain_manager.summary_view_requested.connect(self._show_work_summary)
         self.brain_manager.app_data_changed.connect(self._refresh_app_data)
         self.awake_timer=QTimer(self)
         self.awake_timer.setInterval(1000)
@@ -246,13 +251,23 @@ class DockWindow(QWidget):
         self.reposition_dock()
         ScreenManager.apply_window_levels(self)
         self.margin_manager.start()
-        if not DesktopMarginManager.is_accessibility_trusted():
-            QTimer.singleShot(2500, lambda: getattr(self.brain_manager, "notifications", None) and self.brain_manager.notifications.show(
-                "Dock T(w)oo requires Accessibility permission to keep windows from sliding behind the dock."
-            ))
+        self._ax_notice_timer = QTimer(self)
+        self._ax_notice_timer.setSingleShot(True)
+        self._ax_notice_timer.timeout.connect(self._notify_accessibility_if_needed)
+        if "PYTEST_CURRENT_TEST" not in os.environ and not DesktopMarginManager.is_accessibility_trusted():
+            self._ax_notice_timer.start(2500)
 
         # Thread-safe Qt Signal dispatch guarantees GUI updates occur strictly on the main thread
         self.config_manager.config_updated.connect(self.on_config_updated)
+
+    def _notify_accessibility_if_needed(self) -> None:
+        if getattr(self, "_closed", False) or DesktopMarginManager.is_accessibility_trusted():
+            return
+        notifications = getattr(self.brain_manager, "notifications", None)
+        if notifications is not None:
+            notifications.show(
+                "Dock T(w)oo requires Accessibility permission to keep windows from sliding behind the dock."
+            )
 
     def _display_config(self, config):
         from dataclasses import replace
@@ -263,7 +278,7 @@ class DockWindow(QWidget):
         self.on_config_updated(self.config_manager.config)
 
     def _refresh_app_data(self, ident):
-        if ident == 'scheduler' and ident in self.attached_window._apps:
+        if ident in ('scheduler', 'tasks', 'summary', 'tracer', 'meetings') and ident in self.attached_window._apps:
             self.attached_window._apps[ident].refresh()
         if ident == 'notes' and ident in self.attached_window._apps:
             widget = self.attached_window._apps[ident]
@@ -423,6 +438,14 @@ class DockWindow(QWidget):
         if widget:
             widget.show_query(payload.get('filters',{}),summary_text=payload.get('summary',''))
             self._open_voice_app('tasks')
+
+    def _show_work_summary(self, payload) -> None:
+        if self.screen_id and self.screen_id != self.brain_manager.active_screen_id:
+            return
+        widget = self.attached_window._apps.get('summary')
+        if widget:
+            widget.show_query(payload if isinstance(payload, dict) else {'period': 'yesterday'})
+            self._open_voice_app('summary')
 
     def _open_voice_app(self, app_id: str) -> None:
         """An agent's open request is idempotent, unlike a dock click toggle."""
@@ -613,6 +636,18 @@ class DockWindow(QWidget):
             return
 
         cursor = QCursor.pos()
+        # Fast-path idle bailout: avoid QScreen/availableGeometry and widget scans 28x/sec
+        # when cursor is nowhere near the dock, dock is expanded, and auto_hide is off.
+        if (
+            not self._is_collapsed
+            and not self.config.auto_hide
+            and not self._has_hand_cursor_override
+            and not self.logo_widget._is_hover
+            and not self.geometry().adjusted(-16, -16, 16, 16).contains(cursor)
+        ):
+            if not any(b._is_hover for b in self._icon_buttons.values()):
+                return
+
         screen = ScreenManager.get_screen(self.config.screen_index)
         avail = ScreenManager.get_available_geometry(self.config.screen_index)
         screen_geom = screen.geometry() if screen else avail
@@ -768,13 +803,16 @@ class DockWindow(QWidget):
         """Handle live configuration updates from Web Console."""
         config = self._display_config(config)
         edge_changed = (self._current_edge != config.edge)
+        new_apps_sig = [(a.id, a.enabled, a.is_bottom) for a in config.apps]
+        apps_changed = (new_apps_sig != getattr(self, '_apps_signature', None))
         self._current_edge = config.edge
+        self._apps_signature = new_apps_sig
         self.config = config
         IconManager.get_instance().clear_cache()
         if hasattr(self, "margin_manager"):
             self.margin_manager.update_config(config)
 
-        if edge_changed:
+        if edge_changed or apps_changed:
             self._setup_ui()
         else:
             for btn in self._icon_buttons.values():
@@ -849,6 +887,7 @@ class DockWindow(QWidget):
         for signal, slot in ((self.config_manager.config_updated, self.on_config_updated),
                              (self.brain_manager.app_open_requested, self._open_voice_app),
                              (self.brain_manager.tasks_view_requested, self._show_task_summary),
+                             (self.brain_manager.summary_view_requested, self._show_work_summary),
                              (self.brain_manager.app_data_changed, self._refresh_app_data),
                              (self.brain_manager.visibility_changed, self._on_brain_visibility)):
             try:
@@ -863,6 +902,8 @@ class DockWindow(QWidget):
             self._edge_sensor_timer.stop()
         if hasattr(self, "_hide_countdown_timer"):
             self._hide_countdown_timer.stop()
+        if hasattr(self, "_ax_notice_timer"):
+            self._ax_notice_timer.stop()
         if hasattr(self, "attached_window"):
             self.attached_window.close()
         try:

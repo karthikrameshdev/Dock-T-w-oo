@@ -87,16 +87,22 @@ From quick encrypted credential lookups in **Vault**, fast scratchpad notes in *
 
 ---
 
-## 📱 Dock Layout
+## 📱 Dock Layout & Unified Self-Process Suite
 
 | Item | Type | Description |
 |---|---|---|
-| **Traffic Dots** | Header | Window control dots (Red hides/closes, Green/Yellow dock controls). |
-| **Notes** | App (Top) | First icon on top — quick scratchpad with markdown editing and auto-save. |
-| **•••** | Divider | Subtle 3-dots separator above Settings. |
-| **Settings** | Launcher | Sliders icon — clicking opens the Web Console in your default browser. |
-| **•••** | Divider | Subtle 3-dots separator above Brain. |
-| **Brain** | App (Bottom) | Robot mascot SVG following theme color — resident AI voice companion with visualizer orb. |
+| **Scheduler** | App (Top) | Civil-time reminders & recurrence alerts synced automatically with Tasks and Meetings. |
+| **Meetings** | App (Top) | Date-wise meeting management connected locally to **Google Meet**, **Microsoft Teams**, **Slack**, **Zoom**, **Webex**, and `.ics` calendars, with **real-time multi-voice recognition & voice translation**. |
+| **Tasks** | App (Top) | Persistent dated work log with cross-entity links to Prep Notes, Meetings, and Reminders. |
+| **Summary** | App (Top) | Unified cross-workspace summary engine generating **Yesterday**, **Last Week**, **Today**, and custom-range digests across Tasks, Notes, Scheduler, Meetings, System Tracer, and Voice logs. |
+| **Notes** | App (Top) | Fast scratchpad, meeting minutes, and proactive preparation briefs with markdown preview and debounced atomic auto-save. |
+| **Vault** | App (Top) | Zero-knowledge AES-256-GCM encrypted credential store with 4-digit PIN and macOS Touch ID. |
+| **System Tracer** | App (Top) | Active-window-only application usage & engagement analytics (strictly excludes minimized, hidden, background, and AFK windows) with start/pause controls and exportable reports. |
+| **•••** | Divider | Subtle 3-dots separator above system controls. |
+| **Keep Awake / Live Trail / Dashboard** | Controls | Prevent idle sleep, inspect live model/tool traces, and view provider token usage. |
+| **Settings** | Launcher | Sliders icon — opens the Web Configuration Console (`http://127.0.0.1:28842`). |
+| **•••** | Divider | Subtle 3-dots separator above Voice Assistant. |
+| **Voice Assistant (Brain)** | Companion | Resident 3D AI voice companion with proactive deictic context (*"Tomorrow I have to work on this, get me that"*), multi-voice speaker recognition, and low-latency progressive TTS. |
 
 ---
 

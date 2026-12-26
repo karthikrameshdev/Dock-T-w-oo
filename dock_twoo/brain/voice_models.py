@@ -248,10 +248,15 @@ class LocalVoiceModels:
             self.errors["recognizer"] = f"unavailable ({exc})"
             return ""
 
-    def synthesize_wav(self, message, path, speaker=None, *, cancel=None, budget=None, voice=None, speed=None):
+    def synthesize_clip(self, message, *, cancel=None, voice=None, speed=None, lang=None):
+        if not self.local_tts.engine:
+            return None
+        return self.local_tts.clip(message, cancel or threading.Event(), voice=voice, speed=speed, lang=lang)
+
+    def synthesize_wav(self, message, path, speaker=None, *, cancel=None, budget=None, voice=None, speed=None, lang=None):
         if not self.local_tts.engine:
             return False
-        return self.local_tts.synthesize_wav(message, path, cancel or threading.Event(),voice=voice,speed=speed)
+        return self.local_tts.synthesize_wav(message, path, cancel or threading.Event(), voice=voice, speed=speed, lang=lang)
 
     def speaker_embedding(self, pcm: bytes, sample_rate: int = 16000) -> Optional[list[float]]:
         """Extract a WavLM x-vector from a voice sample; audio never leaves this device."""

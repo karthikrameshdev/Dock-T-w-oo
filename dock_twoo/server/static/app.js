@@ -289,15 +289,13 @@ function renderAppsList(apps) {
   apps.forEach((app, idx) => {
     if (app.is_separator) return;
 
+    const iconStem = encodeURIComponent(app.icon || app.id);
     const row = document.createElement('div');
     row.className = 'app-toggle-item';
     row.innerHTML = `
       <div class="app-toggle-left">
         <div class="app-toggle-icon">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="9"/>
-            <polyline points="12 6 12 12 16 14"/>
-          </svg>
+          <img src="/icons/${iconStem}.svg" width="18" height="18" alt="${escapeHtml(app.name)}" style="opacity: 0.9;" />
         </div>
         <div>
           <span class="app-toggle-title">${escapeHtml(app.name)}</span>
@@ -405,35 +403,19 @@ function updatePreview(cfg) {
 
     const topApps = apps.filter(a => !a.is_bottom && a.enabled);
     topApps.forEach(app => {
+      if (app.is_separator) return;
       const item = document.createElement('div');
       item.className = 'mockup-icon-item active';
       item.title = app.name;
       item.style.color = cfg.icon_color;
       item.style.opacity = cfg.icon_opacity;
-      if (app.icon === 'vault') {
-        item.innerHTML = `
-          <svg viewBox="0 0 24 24" style="width:${cfg.icon_size}px; height:${cfg.icon_size}px" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-            <circle cx="12" cy="16.5" r="1.5" fill="currentColor" stroke="none" />
-            <line x1="12" y1="18" x2="12" y2="20" stroke-width="2" />
-          </svg>
-        `;
-      } else {
-        item.innerHTML = `
-          <svg viewBox="0 0 24 24" style="width:${cfg.icon_size}px; height:${cfg.icon_size}px" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-            <polyline points="14 2 14 8 20 8"/>
-            <line x1="16" y1="13" x2="8" y2="13"/>
-            <line x1="16" y1="17" x2="8" y2="17"/>
-          </svg>
-        `;
-      }
+      const iconStem = encodeURIComponent(app.icon || app.id);
+      item.innerHTML = `<img src="/icons/${iconStem}.svg" style="width:${cfg.icon_size}px; height:${cfg.icon_size}px; display:block;" alt="${escapeHtml(app.name)}" />`;
       mockupIcons.appendChild(item);
     });
   }
 
-  // 5. Render Bottom Items (Settings, Brain)
+  // 5. Render Bottom Items (Keep Awake, Live Trail, Dashboard, Settings, Brain)
   const bottomContainer = document.querySelector('.mockup-bottom');
   if (bottomContainer) {
     bottomContainer.innerHTML = '';
@@ -445,40 +427,14 @@ function updatePreview(cfg) {
         div.style.cssText = 'color:' + cfg.icon_color + '; opacity:0.35; font-size:12px; letter-spacing:2px; line-height:1; user-select:none; margin:2px 0;';
         div.textContent = '•••';
         bottomContainer.appendChild(div);
-      } else if (app.id === 'settings') {
+      } else {
         const item = document.createElement('div');
         item.className = 'mockup-icon-item';
-        item.title = 'Settings';
+        item.title = app.name;
         item.style.color = cfg.icon_color;
         item.style.opacity = cfg.icon_opacity;
-        item.innerHTML = `
-          <svg viewBox="0 0 24 24" style="width:${cfg.icon_size}px; height:${cfg.icon_size}px" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
-            <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
-            <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
-            <line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" />
-          </svg>
-        `;
-        bottomContainer.appendChild(item);
-      } else if (app.id === 'brain') {
-        const item = document.createElement('div');
-        item.className = 'mockup-icon-item';
-        item.title = 'Brain';
-        item.style.color = cfg.icon_color;
-        item.style.opacity = cfg.icon_opacity;
-        item.innerHTML = `
-          <svg viewBox="0 0 24 24" style="width:${cfg.icon_size}px; height:${cfg.icon_size}px" fill="none" stroke="currentColor" stroke-width="1.8">
-            <line x1="12" y1="2" x2="12" y2="4.5" />
-            <circle cx="12" cy="2" r="1" fill="currentColor" stroke="none" />
-            <rect x="1.5" y="10" width="2" height="6" rx="1" />
-            <rect x="20.5" y="10" width="2" height="6" rx="1" />
-            <rect x="3.5" y="4.5" width="17" height="15.5" rx="4.5" />
-            <rect x="6" y="7.5" width="12" height="10" rx="2.5" stroke-width="1.2" />
-            <circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none" />
-            <circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none" />
-            <path d="M10.2 14.6 Q12 16.2 13.8 14.6" stroke-width="1.2" fill="none" />
-          </svg>
-        `;
+        const iconStem = encodeURIComponent(app.icon || app.id);
+        item.innerHTML = `<img src="/icons/${iconStem}.svg" style="width:${cfg.icon_size}px; height:${cfg.icon_size}px; display:block;" alt="${escapeHtml(app.name)}" />`;
         bottomContainer.appendChild(item);
       }
     });

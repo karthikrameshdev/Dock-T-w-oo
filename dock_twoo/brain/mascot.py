@@ -60,6 +60,8 @@ def mac_window(widget):
                 target, objc.sel_registerName(selector.encode()), *[v for _, v in arguments]
             )
 
+        if QApplication.platformName() == "offscreen":
+            return None, None
         window = message(ctypes.c_void_p, int(widget.winId()), "window")
         return window, message
     except Exception:
@@ -68,8 +70,6 @@ def mac_window(widget):
 
 def pin_native(widget, level=10):
     """Keep the mini agent permanently floating above all windows across desktop spaces without auto-hiding."""
-    if QApplication.platformName() == "offscreen":
-        return
     if platform.system() == "Darwin":
         window, message = mac_window(widget)
         if not window or not message:

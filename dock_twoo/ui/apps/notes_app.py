@@ -621,15 +621,18 @@ class NotesAppWidget(BaseAttachedApp):
 
     def _open_note(self, note_id: str, save_state: bool = True) -> None:
         """Open the selected note in Page 1 (Editor View)."""
+        self._flush_pending_save()
         file_path = self.notes_dir / f"{note_id}.json"
         if not file_path.exists():
             self._go_back_to_list()
             return
 
         self._current_note_id = note_id
+        self._current_created_at = None
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            self._current_created_at = data.get("created_at", data.get("updated_at", time.time()))
             self.title_input.blockSignals(True)
             self.body_edit.blockSignals(True)
             self.title_input.setText(data.get("title", ""))
@@ -638,7 +641,7 @@ class NotesAppWidget(BaseAttachedApp):
             self.title_input.blockSignals(False)
             self.body_edit.blockSignals(False)
             self._update_editor_meta(
-                data.get("created_at", data.get("updated_at", 0)),
+                self._current_created_at,
                 data.get("updated_at", 0),
                 data.get("body", ""),
             )
@@ -654,6 +657,7 @@ class NotesAppWidget(BaseAttachedApp):
 
     def _go_back_to_list(self, save_state: bool = True) -> None:
         """Return to Page 0 (List View) and hide Header Back Button."""
+        self._flush_pending_save()
         self._current_note_id = None
         self.stack.setCurrentIndex(0)
         self.set_nav_header('Notes', show_back=False)
@@ -676,37 +680,78 @@ class NotesAppWidget(BaseAttachedApp):
         meta_parts.append(f"{words} {'word' if words == 1 else 'words'}")
         self.editor_meta_lbl.setText(" • ".join(meta_parts))
 
+    def _ensure_save_timer(self) -> QTimer:
+        timer = getattr(self, "_save_debounce_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(260)
+            timer.timeout.connect(self._flush_pending_save)
+            self._save_debounce_timer = timer
+        return timer
+
     def _on_content_changed(self) -> None:
-        """Auto-save note content as user types and promote note to top."""
+        """Debounce note disk writes while keeping editor word-count & preview responsive."""
         if not self._current_note_id:
             return
+        now = time.time()
+        created_at = getattr(self, "_current_created_at", None) or now
+        self._note_dirty = True
+        self._update_editor_meta(created_at, now, self.body_edit.toPlainText())
+        self._ensure_save_timer().start()
+
+    def _flush_pending_save(self) -> None:
+        """Atomically flush any pending editor changes to disk."""
+        timer = getattr(self, "_save_debounce_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+        if not getattr(self, "_note_dirty", False) or not self._current_note_id:
+            return
+        self._note_dirty = False
         file_path = self.notes_dir / f"{self._current_note_id}.json"
         title = self.title_input.text().strip()
         body = self.body_edit.toPlainText()
         now = time.time()
 
-        created_at = now
+        prev_extra = {}
+        created_at = getattr(self, "_current_created_at", None)
         if file_path.exists():
             try:
                 with open(file_path, "r", encoding="utf-8") as f:
                     prev = json.load(f)
-                    created_at = prev.get("created_at", now)
+                    if created_at is None:
+                        created_at = prev.get("created_at", now)
+                    for k in ("tags", "links"):
+                        if k in prev:
+                            prev_extra[k] = prev[k]
             except Exception:
                 pass
+        if created_at is None:
+            created_at = now
+        self._current_created_at = created_at
 
         data = {
+            **prev_extra,
             "title": title or "Untitled Note",
             "body": body,
             "created_at": created_at,
             "updated_at": now,
         }
         try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+            tmp_path = file_path.with_suffix(".json.tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            tmp_path.replace(file_path)
+            from dock_twoo.tasks import NotesService
+            NotesService._file_cache.pop(str(file_path), None)
             self._update_editor_meta(created_at, now, body)
             self._promote_note_to_top(self._current_note_id)
         except Exception:
             pass
+
+    def hideEvent(self, event) -> None:
+        self._flush_pending_save()
+        super().hideEvent(event)
 
     def _on_editor_delete_clicked(self) -> None:
         """Handle user clicking the delete button inside the editor."""

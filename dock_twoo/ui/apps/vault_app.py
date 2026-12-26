@@ -945,8 +945,9 @@ class VaultAppWidget(BaseAttachedApp):
     ):
         super().__init__("vault", "Vault", config, parent)
         self.set_subtitle("Private credentials, stored on this device.")
-        self.auth_mgr = auth_mgr if auth_mgr is not None else VaultAuthManager()
-        self.storage = storage if storage is not None else VaultStorageManager()
+        vault_dir = config.get_vault_dir()
+        self.auth_mgr = auth_mgr if auth_mgr is not None else VaultAuthManager(data_dir=vault_dir)
+        self.storage = storage if storage is not None else VaultStorageManager(data_dir=vault_dir)
         self.store = self.storage.load_vault()
 
         self._cards: List[VaultCard] = []

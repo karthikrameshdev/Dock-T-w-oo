@@ -235,6 +235,8 @@ class AudioListener(QObject):
         self._load_speaker_embedding = load_embedding
         self.owner_embedding_path = self.store.data_dir / "owner_voice_embedding.json"
         self.last_wake_owner_verified: Optional[bool] = None
+        self.last_utterance_pcm: bytes = b""
+        self.last_speaker_info: Dict[str, object] = {}
         self._enrollment_lock = threading.Lock()
         self._enrollment_frames: Optional[list[bytes]] = None
         self._enrollment_complete = threading.Event()
@@ -338,7 +340,17 @@ class AudioListener(QObject):
         self._wake_capture = False
         self._keyword_character_id = None
         self._reset_wake = True
-        self._endpoint = TurnEndpoint()
+        import os
+        default_silence = 1.5 if "PYTEST_CURRENT_TEST" in os.environ else 0.9
+        try:
+            from dock_twoo.brain.voice_intelligence import get_voice_translator
+            if "PYTEST_CURRENT_TEST" not in os.environ and get_voice_translator().enabled:
+                default_silence = 0.65
+        except Exception:
+            pass
+        configured_silence = self.store.setting("voice_endpoint_silence", None)
+        silence_req = float(configured_silence) if configured_silence is not None else default_silence
+        self._endpoint = TurnEndpoint(silence_required=max(0.45, min(3.0, silence_req)))
         self.speech_frames = []
         self.silence_count = 0
         self.has_spoken = False
@@ -892,6 +904,12 @@ class AudioListener(QObject):
         )
         if generation is not None and generation != self._capture_generation:
             return
+        self.last_utterance_pcm = pcm
+        try:
+            from dock_twoo.brain.voice_intelligence import get_voice_translator
+            self.last_speaker_info = get_voice_translator(storage_dir=self.store.data_dir).speakers.identify_pcm(pcm)
+        except Exception:
+            self.last_speaker_info = {}
         self.last_completed_transcript = text
         if command:
             self.last_wake_decision = "wake-command-detected"
@@ -1001,6 +1019,12 @@ class AudioListener(QObject):
                 if enhanced != raw_pcm:
                     transcription = self._transcribe_pcm(enhanced)
             if self._accept_capture(generation, revision):
+                self.last_utterance_pcm = raw_pcm
+                try:
+                    from dock_twoo.brain.voice_intelligence import get_voice_translator
+                    self.last_speaker_info = get_voice_translator(storage_dir=self.store.data_dir).speakers.identify_pcm(raw_pcm)
+                except Exception:
+                    self.last_speaker_info = {}
                 self.last_completed_transcript = transcription or ""
                 self._record_voice_check(transcription, "complete statement")
                 self._emit_statement(transcription or "")

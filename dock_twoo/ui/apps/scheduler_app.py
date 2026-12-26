@@ -69,8 +69,15 @@ class SchedulerAppWidget(BaseAttachedApp):
         self.timer = QTimer(self)
         self.timer.setInterval(2500)
         self.timer.timeout.connect(lambda: self.refresh() if self.isVisible() and self.stack.currentIndex() == 0 else None)
-        self.timer.start()
         self.refresh()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.timer.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.timer.stop()
 
     def button(self, text, callback, role=None):
         button = QPushButton(text, self)

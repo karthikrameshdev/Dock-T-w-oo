@@ -15,8 +15,11 @@ def test_default_config_properties():
     assert cfg.dock_height_mode == "fill"
     assert cfg.theme_mode == "system"
     assert cfg.server_port == 28842
-    assert len(cfg.apps) == 11
-    assert [a.id for a in cfg.apps] == ["scheduler", "tasks", "notes", "vault", "div_settings", "keep_awake", "activity", "dashboard", "settings", "div_brain", "brain"]
+    assert len(cfg.apps) == 14
+    assert [a.id for a in cfg.apps] == [
+        "scheduler", "meetings", "tasks", "summary", "notes", "vault", "tracer",
+        "div_settings", "keep_awake", "activity", "dashboard", "settings", "div_brain", "brain",
+    ]
 
 
 def test_config_serialization():

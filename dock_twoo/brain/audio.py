@@ -102,12 +102,15 @@ def synthesize(
     cancel: Optional[threading.Event] = None,
     voice_models=None,
     voice_settings=None,
+    *,
+    write_wav: bool = True,
 ) -> SpeechClip:
     """Synthesize a local ONNX phrase, with platform speech while the model prepares."""
     if not isinstance(message, str) or not message.strip():
         raise ValueError("Speech message cannot be empty.")
     from dock_twoo.brain.speech_text import spoken_text
-    clean_msg = spoken_text(message)[:1000]
+    lang = (voice_settings or {}).get('lang')
+    clean_msg = spoken_text(message, lang=lang or 'en')[:1000]
     if not clean_msg:
         raise ValueError('No readable words were supplied for speech.')
     cancel = cancel or threading.Event()
@@ -116,16 +119,30 @@ def synthesize(
 
     system = platform.system().lower()
     path_obj = Path(path).resolve()
-    path_obj.parent.mkdir(parents=True, exist_ok=True)
 
     if voice_models is not None:
-        options={}
+        options = {}
         if voice_settings:
-            options={'voice':voice_settings.get('voice'),'speed':float(voice_settings.get('speed',1))/float(voice_settings.get('pitch',1))}
-        if voice_models.synthesize_wav(clean_msg, path_obj, cancel=cancel,**options):
+            options = {
+                'voice': voice_settings.get('voice'),
+                'speed': float(voice_settings.get('speed', 1)) / float(voice_settings.get('pitch', 1)),
+            }
+            if lang:
+                options['lang'] = lang
+        # Zero-disk-IO fast path when caller consumes SpeechClip directly in memory
+        if not write_wav and hasattr(voice_models, 'synthesize_clip'):
+            direct_clip = voice_models.synthesize_clip(clean_msg, cancel=cancel, **options)
+            if direct_clip is not None:
+                if cancel.is_set():
+                    raise InterruptedError("Speech cancelled.")
+                return direct_clip
+        path_obj.parent.mkdir(parents=True, exist_ok=True)
+        if voice_models.synthesize_wav(clean_msg, path_obj, cancel=cancel, **options):
             if cancel.is_set():
                 raise InterruptedError("Speech cancelled.")
             return SpeechClip.read(path_obj)
+    else:
+        path_obj.parent.mkdir(parents=True, exist_ok=True)
 
     if system == "darwin":
         args = [

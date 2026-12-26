@@ -92,7 +92,7 @@ def migrate_storage_data(old_root: Path, new_root: Path) -> Dict[str, Any]:
         with target.open('xb') as out, source.open('rb') as inp:
             shutil.copyfileobj(inp, out)
         shutil.copystat(source, target)
-    for sub in ('notes', 'tasks', 'scheduler', 'vault', 'models', 'voice'):
+    for sub in ('notes', 'tasks', 'scheduler', 'meetings', 'tracer', 'vault', 'models', 'voice'):
         (new_path / sub).mkdir(parents=True, exist_ok=True)
     return {'success': True, 'old_path': str(old_path), 'new_path': str(new_path),
             'migrated_items': sorted(migrated_items), 'file_count': len(planned)}
@@ -147,10 +147,12 @@ class DockAppItem:
 
 
 def get_default_apps() -> List[DockAppItem]:
-    """Default dock app items: Notes and Vault at top, Settings and Brain at bottom with 3-dot dividers."""
+    """Default dock app items: Self-process apps at top, Settings and Brain at bottom with 3-dot dividers."""
     return [
         DockAppItem(id="scheduler",name="Scheduler",icon="scheduler",tooltip="Scheduler"),
+        DockAppItem(id="meetings",name="Meetings",icon="meetings",tooltip="Meeting Management"),
         DockAppItem(id="tasks",name="Tasks",icon="tasks",tooltip="Daily Tasks"),
+        DockAppItem(id="summary",name="Summary",icon="summary",tooltip="Work Summary"),
         DockAppItem(
             id="notes",
             name="Notes",
@@ -167,6 +169,7 @@ def get_default_apps() -> List[DockAppItem]:
             enabled=True,
             is_bottom=False,
         ),
+        DockAppItem(id="tracer",name="System Tracer",icon="tracer",tooltip="System Tracer · Active Window Usage"),
         DockAppItem(
             id="div_settings",
             name="Divider",
@@ -237,6 +240,15 @@ def get_default_app_settings() -> Dict[str, Dict[str, Any]]:
             "mask_passwords_by_default": True,
             "biometric_unlock": True,
             "encryption_algorithm": "AES-256-GCM",
+        },
+        "tracer": {
+            "tracking_enabled": True,
+            "idle_threshold_sec": 180,
+        },
+        "meetings": {
+            "default_platform": "google_meet",
+            "auto_reminder": True,
+            "multi_voice_enabled": True,
         },
     }
 
@@ -349,6 +361,18 @@ class DockConfig:
     def get_brain_dir(self) -> Path:
         """Compatibility alias for integrations using the original method."""
         return self.get_voice_dir()
+
+    def get_meetings_dir(self) -> Path:
+        """Return dedicated meetings directory under root storage: <storage_path>/meetings."""
+        p = self.get_storage_path() / "meetings"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def get_tracer_dir(self) -> Path:
+        """Return dedicated active-window tracer directory under root storage: <storage_path>/tracer."""
+        p = self.get_storage_path() / "tracer"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
 
     # App items
     apps: List[DockAppItem] = field(default_factory=get_default_apps)
@@ -469,8 +493,10 @@ class ConfigManager(QObject):
                     # Add new apps without resetting the user's order or settings.
                     app_ids = {a.id for a in self._config.apps}
                     for addition in get_default_apps():
-                        if addition.id in ('tasks','scheduler','keep_awake','dashboard','activity') and addition.id not in app_ids:
+                        if addition.id in ('tasks','scheduler','meetings','summary','tracer','keep_awake','dashboard','activity') and addition.id not in app_ids:
                             index = next((i for i,a in enumerate(self._config.apps) if a.id == ('settings' if addition.id in ('keep_awake','dashboard','activity') else 'vault')),len(self._config.apps))
+                            if addition.id=='tracer' and index < len(self._config.apps):
+                                index = index + 1
                             if addition.id=='dashboard':
                                 settings_index=next((i for i,a in enumerate(self._config.apps) if a.id=='settings'),index)
                                 awake_index=next((i for i,a in enumerate(self._config.apps) if a.id=='keep_awake'),index)

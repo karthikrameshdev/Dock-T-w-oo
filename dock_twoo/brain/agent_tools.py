@@ -60,7 +60,17 @@ TOOLS=[
  tool('delete_note','Soft-delete a note by id. Retained in trash with 30-day recovery.',{'id':S},['id']),
  tool('restore_note','Restore a soft-deleted note by id.',{'id':S},['id']),
  tool('keep_awake','Enable or disable prevention of idle display/system sleep. Manual locks remain possible.',{'enabled':{'type':'boolean'}},['enabled']),
- tool('open_dock_app','Open Dock Notes, Tasks, Vault, Dashboard, Live Trail (activity), or its Settings/Control console.',{'app':{'type':'string','enum':['notes','tasks','scheduler','vault','settings','brain','dashboard','activity']}},['app']),
+ tool('open_dock_app','Open Dock Notes, Tasks, Summary, System Tracer (tracer), Meetings, Scheduler, Vault, Dashboard, Live Trail (activity), or its Settings/Control console.',{'app':{'type':'string','enum':['notes','tasks','summary','tracer','meetings','scheduler','vault','settings','brain','dashboard','activity']}},['app']),
+ tool('get_active_context','Inspect the user’s currently active external foreground application, window title, and document path or URL to resolve deictic references like "this".'),
+ tool('prepare_work_item','Proactively plan work across Tasks, Notes, and Scheduler: resolves deictic "this" against active window context, gathers related local notes/tasks/meetings/Vault entry titles ("get me that") into a linked Prep Brief Note, creates the dated task, and schedules a reminder.',{'topic':S,'target_date':S,'reminder_when':S,'gather_query':S},['topic']),
+ tool('get_work_summary','Generate a unified cross-workspace work summary aggregating Tasks, Notes, Scheduler reminders, Meetings, Active-Window System Tracer usage, and Assistant logs. Also opens the Summary drawer.',{'period':{'type':'string','enum':['today','yesterday','last_week','this_week','7d','month','custom']},'start':S,'end':S,'query':S}),
+ tool('get_system_tracer_report','Get the active-window-only System Tracer usage report showing foreground apps, focus durations, share percentages, and engagement scores (background and minimized apps are excluded).',{'period':{'type':'string','enum':['today','yesterday','last_week','7d','month','custom']},'start':S,'end':S}),
+ tool('set_system_tracer','Start or pause active-window System Tracer tracking.',{'enabled':{'type':'boolean'}},['enabled']),
+ tool('schedule_meeting','Schedule a meeting in Meeting Management connected locally to Google Meet, Microsoft Teams, Slack, Zoom, Webex, or custom app, with date-wise grouping and automatic Scheduler reminders.',{'title':S,'day':S,'start_time':S,'duration_min':I,'platform':{'type':'string','enum':['google_meet','teams','slack','zoom','webex','custom']},'join_url':S,'participants':S,'agenda':S,'translation_lang':S},['title']),
+ tool('list_meetings','List meetings grouped date-wise by period or platform.',{'period':{'type':'string','enum':['upcoming','today','tomorrow','this_week','yesterday','7d','all']},'platform':S,'query':S}),
+ tool('join_meeting','Launch and join a scheduled meeting by id, or the next upcoming meeting if id is omitted.',{'id':S}),
+ tool('translate_speech','Translate text or speech in real time across languages with multi-voice support.',{'text':S,'target_lang':S,'source_lang':S},['text','target_lang']),
+ tool('set_live_translation','Enable or disable continuous real-time multi-voice translation mode.',{'enabled':{'type':'boolean'},'target_lang':S,'source_lang':S,'multi_voice':{'type':'boolean'}},['enabled']),
  tool('finish','Finish the task with the spoken answer and an appropriate reaction. Only claim actions confirmed by tool results.',
       {'text':S,'emotion':{'type':'string','enum':['neutral','happy','excited','curious','concerned','calm']},
        'gesture':{'type':'string','enum':['none','nod','wave','handshake','celebrate','whistle','think','read']},
@@ -294,10 +304,93 @@ class LocalTools:
             if self.manager is None:raise RuntimeError('The Dock app is not running.')
             self.on_main(lambda:self.manager.app_open_requested.emit(args['app']),cancel)
             return {'requested_app':args['app']}
+        if name=='get_active_context':
+            from dock_twoo.brain.companion_router import resolve_active_desktop_context
+            return resolve_active_desktop_context(self.manager)
+        if name=='prepare_work_item':
+            from dock_twoo.self_process import SelfProcessHub
+            from dock_twoo.brain.companion_router import resolve_active_desktop_context
+            root=self.manager.store.data_dir.parent if self.manager else None
+            identity=getattr(self.manager,'identity',None) or 'default'
+            res=SelfProcessHub(root).prepare_work_item(
+                args['topic'],
+                target_date=args.get('target_date'),
+                reminder_when=args.get('reminder_when'),
+                gather_query=args.get('gather_query'),
+                active_context=resolve_active_desktop_context(self.manager),
+                character_id=identity,
+            )
+            if self.manager:
+                for ident in ('tasks','notes','scheduler','summary'):
+                    self.manager.app_data_changed.emit(ident)
+            return res
+        if name=='get_work_summary':
+            from dock_twoo.summary import SummaryService
+            root=self.manager.store.data_dir.parent if self.manager else None
+            rep=SummaryService(root).generate(
+                period=args.get('period','yesterday'),
+                start=args.get('start'),
+                end=args.get('end'),
+                query=args.get('query',''),
+            )
+            return {k:rep[k] for k in ('period','start','end','label','has_activity','highlights','spoken_summary','markdown')}
+        if name=='get_system_tracer_report':
+            from dock_twoo.tracer import TracerStore
+            root=self.manager.store.data_dir.parent if self.manager else None
+            rep=TracerStore(root/'tracer' if root else None).report(
+                period=args.get('period','today'),
+                start=args.get('start'),
+                end=args.get('end'),
+            )
+            return {k:rep[k] for k in ('period','start','end','label','total_active_seconds','total_active_human','engagement_score','deep_focus_sessions','apps','categories','spoken_summary')}
+        if name=='set_system_tracer':
+            from dock_twoo.tracer import get_system_tracer,TracerStore
+            tracer=get_system_tracer()
+            if self.manager:tracer.store=TracerStore(self.manager.store.data_dir.parent/'tracer')
+            res=tracer.set_tracking(args['enabled'])
+            if self.manager:self.manager.app_data_changed.emit('tracer')
+            return res
+        if name in ('schedule_meeting','list_meetings','join_meeting'):
+            from dock_twoo.meetings import MeetingStore
+            root=self.manager.store.data_dir.parent if self.manager else None
+            mstore=MeetingStore(root/'meetings' if root else None)
+            if name=='schedule_meeting':
+                identity=getattr(self.manager,'identity',None) or 'default'
+                res=mstore.add(**args,character_id=identity)
+                if self.manager:
+                    self.manager.app_data_changed.emit('meetings')
+                    self.manager.app_data_changed.emit('scheduler')
+                return res
+            if name=='list_meetings':
+                return mstore.grouped_by_date(
+                    period=args.get('period','upcoming'),
+                    platform=args.get('platform',''),
+                    query=args.get('query',''),
+                )
+            res=mstore.join(args.get('id'))
+            if self.manager:self.on_main(lambda:self.manager.app_open_requested.emit('meetings'),cancel)
+            return res
+        if name in ('translate_speech','set_live_translation'):
+            from dock_twoo.brain.voice_intelligence import get_voice_translator
+            base=getattr(self.manager,'base',self.manager)
+            pm=getattr(base,'profile_mgr',None)
+            vdir=self.manager.store.data_dir if self.manager else None
+            translator=get_voice_translator(profile_manager=pm,storage_dir=vdir)
+            if name=='translate_speech':
+                return translator.translate_text(args['text'],source_lang=args.get('source_lang'),target_lang=args['target_lang'])
+            res=translator.configure(
+                enabled=args['enabled'],
+                target_lang=args.get('target_lang'),
+                source_lang=args.get('source_lang'),
+                multi_voice_enabled=args.get('multi_voice'),
+            )
+            if self.manager:self.manager.app_data_changed.emit('meetings')
+            return res
         if name=='open_app':
             target=args['name'].lower().strip()
-            if target=='live trail':target='activity'
-            if target in ('settings','control','dock settings','brain settings','notes','tasks','scheduler','vault','dashboard','activity'):
+            aliases={'live trail':'activity','system tracer':'tracer','app tracer':'tracer','meeting':'meetings','meeting management':'meetings','work summary':'summary'}
+            target=aliases.get(target,target)
+            if target in ('settings','control','dock settings','brain settings','notes','tasks','summary','tracer','meetings','scheduler','vault','dashboard','activity'):
                 return self.execute('open_dock_app',{'app':'settings' if target in ('settings','control','dock settings','brain settings') else target},cancel)
             if target in ('mac settings','macos settings','system settings'):args={**args,'name':'System Settings'}
             if target=='windows settings':

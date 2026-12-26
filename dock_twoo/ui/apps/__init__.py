@@ -1,6 +1,9 @@
 """Apps package for Dock T(w)oo."""
 
 from dock_twoo.ui.apps.scheduler_app import SchedulerAppWidget
+from dock_twoo.ui.apps.meetings_app import MeetingsAppWidget
+from dock_twoo.ui.apps.summary_app import SummaryAppWidget
+from dock_twoo.ui.apps.tracer_app import SystemTracerAppWidget
 from dock_twoo.ui.apps.live_trail_app import LiveTrailAppWidget
 from dock_twoo.ui.apps.dashboard_app import DashboardAppWidget
 from dock_twoo.ui.apps.tasks_app import TasksAppWidget
@@ -18,6 +21,9 @@ __all__ = [
     "BaseAttachedApp",
     "NotesAppWidget",
     "TasksAppWidget",
+    "SummaryAppWidget",
+    "SystemTracerAppWidget",
+    "MeetingsAppWidget",
     "SchedulerAppWidget",
     "DashboardAppWidget",
     "LiveTrailAppWidget",

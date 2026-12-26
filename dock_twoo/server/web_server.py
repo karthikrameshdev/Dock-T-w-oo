@@ -147,10 +147,51 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
             except (BrokenPipeError,ConnectionResetError):pass
             except Exception as exc:self._json(400,{'error':str(exc)})
             return
-        if path in ('/api/brain/model','/api/brain/ecosystem','/api/brain/awake','/api/tasks','/api/keep-awake'):
+        if path in ('/api/brain/model','/api/brain/ecosystem','/api/brain/awake','/api/tasks','/api/keep-awake','/api/summary','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation'):
             if not self._local_control():
                 self._json(HTTPStatus.FORBIDDEN,{'success':False,'error':'Use the local application console.'});return
             try:
+                from urllib.parse import parse_qs,urlsplit
+                query=parse_qs(urlsplit(self.path).query)
+                if path=='/api/summary':
+                    from dock_twoo.summary import SummaryService
+                    rep=SummaryService(self.config_manager.config.get_storage_path()).generate(
+                        period=query.get('period',['yesterday'])[0],
+                        start=query.get('start',[None])[0],
+                        end=query.get('end',[None])[0],
+                        query=query.get('query',[''])[0],
+                    )
+                    self._json(200,rep);return
+                if path=='/api/tracer':
+                    from dock_twoo.tracer import get_system_tracer
+                    tracer=get_system_tracer(self.config_manager)
+                    rep=tracer.store.report(
+                        period=query.get('period',['today'])[0],
+                        start=query.get('start',[None])[0],
+                        end=query.get('end',[None])[0],
+                    )
+                    self._json(200,{'status':tracer.status(),'report':rep});return
+                if path=='/api/meetings':
+                    from dock_twoo.meetings import MeetingStore
+                    mstore=MeetingStore(self.config_manager.config.get_storage_path()/'meetings')
+                    self._json(200,mstore.grouped_by_date(
+                        period=query.get('period',['upcoming'])[0],
+                        specific_date=query.get('date',[None])[0],
+                        start=query.get('start',[None])[0],
+                        end=query.get('end',[None])[0],
+                        platform=query.get('platform',[''])[0],
+                        query=query.get('query',[''])[0],
+                    ));return
+                if path=='/api/meetings/connectors':
+                    from dock_twoo.meetings import MeetingConnectorManager
+                    self._json(200,MeetingConnectorManager(self.config_manager.config.get_storage_path()/'meetings').list_connectors());return
+                if path=='/api/voice/translation':
+                    from dock_twoo.brain.voice_intelligence import get_voice_translator
+                    translator=get_voice_translator(
+                        profile_manager=_get_safe_profile_mgr(),
+                        storage_dir=self.config_manager.config.get_voice_dir(),
+                    )
+                    self._json(200,{**translator.status(),'transcript':translator.transcript_history()});return
                 if path=='/api/brain/model':
                     pm=_get_safe_profile_mgr()
                     from dock_twoo.brain.catalog import characters
@@ -219,6 +260,9 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
                 "models": cfg.get_models_dir(),
                 "voice": cfg.get_voice_dir(),
                 "tasks": storage_root / "tasks",
+                "scheduler": storage_root / "scheduler",
+                "meetings": cfg.get_meetings_dir(),
+                "tracer": cfg.get_tracer_dir(),
             }
             folder_info = {}
             total_files = 0
@@ -356,7 +400,7 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
         if path in ('/api/brain/settings', '/api/brain/profile', '/api/brain/key', '/api/brain/activate-profile', '/api/brain/profile/delete', '/api/brain/profiles') and not self._local_control(write=True):
             self._json(403, {'success': False, 'error': 'Use the local application controls.'})
             return
-        if path in ('/api/brain/model','/api/brain/model/test','/api/brain/stop','/api/tasks','/api/keep-awake','/api/brain/profiles','/api/brain/profile','/api/brain/activate-profile','/api/brain/profile/delete','/api/brain/character-profile','/api/brain/memory/forget','/api/brain/awake'):
+        if path in ('/api/brain/model','/api/brain/model/test','/api/brain/stop','/api/tasks','/api/keep-awake','/api/brain/profiles','/api/brain/profile','/api/brain/activate-profile','/api/brain/profile/delete','/api/brain/character-profile','/api/brain/memory/forget','/api/brain/awake','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation'):
             if not self._local_control(write=True):
                 self._json(403,{'success':False,'error':'Use the local application controls.'});return
             try:
@@ -364,6 +408,88 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
                 if length>32000:raise ValueError('Request is too large.')
                 body=json.loads(self.rfile.read(length) or b'{}')
                 if not isinstance(body,dict):raise ValueError('Supply a JSON object.')
+                if path=='/api/tracer':
+                    from dock_twoo.tracer import get_system_tracer
+                    tracer=get_system_tracer(self.config_manager)
+                    if body.get('clear'):
+                        tracer.store.clear(day=body.get('day'))
+                    changes={}
+                    if 'tracking_enabled' in body:
+                        if type(body['tracking_enabled']) is not bool:raise ValueError('tracking_enabled must be boolean.')
+                        tracer.set_tracking(body['tracking_enabled'])
+                        changes['tracking_enabled']=body['tracking_enabled']
+                    if 'idle_threshold_sec' in body:
+                        secs=max(30,min(3600,int(body['idle_threshold_sec'])))
+                        tracer.idle_threshold_sec=float(secs)
+                        changes['idle_threshold_sec']=secs
+                    if changes:
+                        self.config_manager.update({'app_settings':{'tracer':changes}})
+                    self._json(200,{'success':True,'status':tracer.status()});return
+                if path=='/api/meetings':
+                    from dock_twoo.meetings import MeetingStore
+                    mstore=MeetingStore(self.config_manager.config.get_storage_path()/'meetings')
+                    action=body.get('action','')
+                    if action=='delete':
+                        res=mstore.delete(body['id'],soft=body.get('soft',True))
+                    elif action=='restore':
+                        res=mstore.restore(body['id'])
+                    elif action=='join':
+                        res=mstore.join(body.get('id'))
+                    elif action=='import_ics':
+                        res=mstore.import_ics(body.get('source',''))
+                    elif 'id' in body:
+                        mid=body['id']
+                        updates={k:v for k,v in body.items() if k not in ('id','action')}
+                        res=mstore.update(mid,**updates)
+                    else:
+                        payload={k:v for k,v in body.items() if k!='action'}
+                        res=mstore.add(**payload)
+                    from dock_twoo.brain.manager import BrainManager
+                    if BrainManager._instance:
+                        BrainManager._instance.app_data_changed.emit('meetings')
+                        BrainManager._instance.app_data_changed.emit('scheduler')
+                    self._json(200,{'success':True,'result':res});return
+                if path=='/api/meetings/connectors':
+                    from dock_twoo.meetings import MeetingConnectorManager
+                    cmgr=MeetingConnectorManager(self.config_manager.config.get_storage_path()/'meetings')
+                    res=cmgr.configure_connector(
+                        body['platform'],
+                        connected=body.get('connected'),
+                        prefer_native_app=body.get('prefer_native_app'),
+                        default_room_url=body.get('default_room_url'),
+                        set_default=bool(body.get('set_default',False)),
+                    )
+                    self._json(200,{'success':True,**res});return
+                if path=='/api/voice/translation':
+                    from dock_twoo.brain.voice_intelligence import get_voice_translator
+                    translator=get_voice_translator(
+                        profile_manager=_get_safe_profile_mgr(),
+                        storage_dir=self.config_manager.config.get_voice_dir(),
+                    )
+                    action=body.get('action','')
+                    if action=='translate':
+                        entry=translator.translate_text(
+                            body.get('text',''),
+                            source_lang=body.get('source_lang'),
+                            target_lang=body.get('target_lang'),
+                            speaker_name=body.get('speaker_name','Speaker'),
+                        )
+                        self._json(200,{'success':True,'entry':entry});return
+                    if action=='rename_speaker':
+                        spk=translator.speakers.rename_speaker(body['speaker_id'],body['name'])
+                        self._json(200,{'success':True,'speaker':spk});return
+                    if action=='clear':
+                        translator.clear_transcript()
+                        self._json(200,{'success':True,**translator.status()});return
+                    st=translator.configure(
+                        enabled=body.get('enabled'),
+                        source_lang=body.get('source_lang'),
+                        target_lang=body.get('target_lang'),
+                        speak_aloud=body.get('speak_aloud'),
+                        multi_voice_enabled=body.get('multi_voice_enabled'),
+                        active_meeting_id=body.get('active_meeting_id'),
+                    )
+                    self._json(200,{'success':True,**st});return
                 if path=='/api/brain/memory/forget':
                     from dock_twoo.brain.manager import BrainManager
                     import threading

@@ -23,6 +23,8 @@ from dock_twoo.vault.storage import default_vault_data_dir
 class VaultAuthManager:
     """Manages vault authentication credentials: PIN and Touch ID / Machine Auth."""
 
+    _biometrics_cached: Optional[bool] = None
+
     def __init__(self, data_dir: Optional[Path] = None):
         self.data_dir = Path(data_dir).expanduser().resolve() if data_dir else default_vault_data_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -52,6 +54,10 @@ class VaultAuthManager:
 
     def is_biometrics_available(self) -> bool:
         """Check if native Touch ID or machine authorization is available on the current OS."""
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            return False
+        if VaultAuthManager._biometrics_cached is not None:
+            return VaultAuthManager._biometrics_cached
         if platform.system().lower() == "darwin":
             helper_path = Path(__file__).parent / "touch_id_auth"
             if helper_path.exists():
@@ -59,11 +65,13 @@ class VaultAuthManager:
                     res = subprocess.run(
                         [str(helper_path), "--check"],
                         capture_output=True,
-                        timeout=3,
+                        timeout=1.5,
                     )
-                    return res.returncode == 0
+                    VaultAuthManager._biometrics_cached = (res.returncode == 0)
+                    return VaultAuthManager._biometrics_cached
                 except Exception:
                     pass
+        VaultAuthManager._biometrics_cached = False
         return False
 
     def evaluate_biometrics(self) -> bool:

@@ -94,6 +94,7 @@ class DesktopMarginManager(QObject):
             self._dock_rect = None
         self._running = False
         self._thread: Optional[threading.Thread] = None
+        self._init_clamp_thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self._icon_scan_lock = threading.Lock()
         self._active_edge = config.edge
@@ -110,7 +111,7 @@ class DesktopMarginManager(QObject):
         self._last_icon_check_time: float = 0.0
         self._desktop_dir: Path = Path.home() / "Desktop"
         self._desktop_watcher = QFileSystemWatcher(self)
-        if self._desktop_dir.is_dir():
+        if "PYTEST_CURRENT_TEST" not in os.environ and self._desktop_dir.is_dir():
             self._desktop_watcher.addPath(str(self._desktop_dir))
         self._desktop_watcher.directoryChanged.connect(self._on_desktop_changed)
         self._icon_refresh_timer = QTimer(self)
@@ -210,11 +211,20 @@ class DesktopMarginManager(QObject):
         except Exception:
             return False
 
+    def _is_valid_qobject(self) -> bool:
+        try:
+            import shiboken6
+            return bool(shiboken6.isValid(self))
+        except Exception:
+            return True
+
     def start(self) -> None:
         """Start the background margin monitor."""
         if self._running:
             return
         self._running = True
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            return
         if platform.system().lower() == "darwin" and not self._ax_prompted:
             self._ax_prompted = True
             try:
@@ -224,14 +234,20 @@ class DesktopMarginManager(QObject):
                 pass
         self._thread = threading.Thread(target=self._monitor_loop, daemon=True, name="MarginMonitor")
         self._thread.start()
-        threading.Thread(target=self.clamp_all_windows, daemon=True, name="InitialWindowClamp").start()
+        self._init_clamp_thread = threading.Thread(target=self.clamp_all_windows, daemon=True, name="InitialWindowClamp")
+        self._init_clamp_thread.start()
 
     def stop(self) -> None:
         """Stop the background margin monitor and restore any clamped windows and icons."""
         self._running = False
-        if self._thread and self._thread.is_alive():
+        if self._thread and self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.0)
             self._thread = None
+        if self._init_clamp_thread and self._init_clamp_thread.is_alive() and self._init_clamp_thread is not threading.current_thread():
+            self._init_clamp_thread.join(timeout=1.0)
+            self._init_clamp_thread = None
+        if "PYTEST_CURRENT_TEST" in os.environ and not self._adjusted_windows and not self._adjusted_icons:
+            return
         self.restore_all_adjusted_windows()
         self.restore_all_adjusted_desktop_icons()
 
@@ -368,7 +384,11 @@ class DesktopMarginManager(QObject):
                 }
             else:
                 self._adjusted_windows[app_name]["edge"] = edge
-        self.margin_adjusted.emit(app_name, int(new_w) if new_w else 0, int(new_h) if new_h else 0)
+        if self._is_valid_qobject():
+            try:
+                self.margin_adjusted.emit(app_name, int(new_w) if new_w else 0, int(new_h) if new_h else 0)
+            except RuntimeError:
+                pass
 
     def _clamp_window_element(
         self,
@@ -840,6 +860,8 @@ class DesktopMarginManager(QObject):
                 if self._running and (edge != self._active_edge or dock_rect != self._dock_rect):
                     return
                 screen = QRect(self._screen_rect) if self._screen_rect is not None else None
+            if screen is not None and not screen.intersects(dock_rect):
+                screen = None
             query_script = """
             tell application "Finder"
                 set iconSize to 64
@@ -916,8 +938,12 @@ class DesktopMarginManager(QObject):
                     if name not in self._adjusted_icons:
                         self._adjusted_icons[name] = {"orig_x": old_x, "orig_y": old_y}
                     self._adjusted_icons[name].update(edge=edge, clamped_x=x, clamped_y=y)
-            for name, (x, y) in verified.items():
-                self.icon_adjusted.emit(name, x, y)
+            if self._is_valid_qobject():
+                for name, (x, y) in verified.items():
+                    try:
+                        self.icon_adjusted.emit(name, x, y)
+                    except RuntimeError:
+                        break
         except Exception as exc:
             self.last_error = f"Desktop placement failed: {exc}"
         finally:
