@@ -66,7 +66,12 @@ def install_bundle(source, *, home=None, system=None, autostart=True, start=True
         if system=='Darwin':
             try:
                 subprocess.run(['pkill', '-f', 'DockTwoo.app/Contents/MacOS/DockTwoo'], check=False)
-                import time; time.sleep(0.4)
+                import time
+                for _ in range(40):
+                    chk = subprocess.run(['pgrep', '-f', 'DockTwoo.app/Contents/MacOS/DockTwoo'], check=False, capture_output=True)
+                    if chk.returncode != 0:
+                        break
+                    time.sleep(0.1)
             except Exception:
                 pass
             lsregister = Path('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister')

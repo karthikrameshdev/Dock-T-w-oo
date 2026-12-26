@@ -45,7 +45,8 @@ def _tokenize_terms(text: str) -> List[str]:
 
 
 def _split_sentences(text: str) -> List[str]:
-    cleaned = re.sub(r"\s+", " ", text or "").strip()
+    cleaned = re.sub(r"\[(?:edit|citation needed|\d+)\](?::\s*\d+)?", "", text or "", flags=re.I)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if not cleaned:
         return []
     raw = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])", cleaned)
@@ -152,7 +153,7 @@ class DeepResearchEngine:
     """Orchestrates 7-step autonomous research using Dock T(w)oo's embedded Chromium browser."""
 
     GOOGLE_TEMPLATE = "https://www.google.com/search?q={query}&hl=en"
-    FALLBACK_TEMPLATE = "https://html.duckduckgo.com/html/?q={query}"
+    FALLBACK_TEMPLATE = "https://duckduckgo.com/?q={query}&ia=web"
 
     def __init__(
         self,
@@ -310,6 +311,9 @@ class DeepResearchEngine:
         for item in serp_results:
             u = str(item.get("url") or "").strip()
             if not u or u in seen_urls or not u.startswith(("http://", "https://")):
+                continue
+            path_lower = urlsplit(u).path.lower()
+            if path_lower.endswith((".pdf", ".zip", ".dmg", ".exe")):
                 continue
             seen_urls.add(u)
             leads.append({

@@ -183,29 +183,65 @@ AGENT_DOM_SCRIPT = r"""
     const host = (window.location.hostname || '').toLowerCase();
     const addResult = function(title, href, snippet) {
       if (!href || !title) return;
+      const cleanTitle = cleanText(title, 220);
+      if (!cleanTitle || cleanTitle.toLowerCase() === 'read more') return;
       try {
         const u = new URL(href, window.location.href);
         if (!['http:', 'https:'].includes(u.protocol)) return;
-        if (host.includes('google.') && u.hostname.includes('google.') && !u.pathname.startsWith('/url')) return;
         let finalUrl = u.href;
-        if (host.includes('google.') && u.pathname === '/url' && u.searchParams.get('q')) {
-          finalUrl = u.searchParams.get('q');
+        if (u.hostname.includes('google.')) {
+          if (u.pathname === '/url' && (u.searchParams.get('q') || u.searchParams.get('url'))) {
+            finalUrl = u.searchParams.get('q') || u.searchParams.get('url');
+          } else if (u.pathname.startsWith('/goto') && u.searchParams.get('url')) {
+            finalUrl = u.href;
+          } else if (host.includes('google.')) {
+            return;
+          }
+        }
+        if (u.hostname.includes('duckduckgo.')) {
+          if (u.searchParams.get('uddg')) {
+            finalUrl = u.searchParams.get('uddg');
+          } else if (host.includes('duckduckgo.')) {
+            return;
+          }
         }
         if (seen.has(finalUrl)) return;
         seen.add(finalUrl);
         results.push({
-          title: cleanText(title, 220),
+          title: cleanTitle,
           url: finalUrl,
           snippet: cleanText(snippet || '', 360)
         });
       } catch (_) {}
     };
 
-    // Google SERP, DuckDuckGo SERP, generic `.search-result` / `[data-search-result]`
-    document.querySelectorAll('div.g, div[data-sokoban-container], .result, .web-result, article[data-testid="result"], .search-result, [data-search-result]').forEach(function(item) {
-      const a = item.querySelector('a[href]');
-      const h = item.querySelector('h3, h2, .result__title, .result-title');
-      const sn = item.querySelector('.VwiC3b, .result__snippet, .result-snippet, p');
+    // 1. DuckDuckGo 2026 organic title links
+    document.querySelectorAll('article[data-testid="result"]').forEach(function(item) {
+      const a = item.querySelector('a[data-testid="result-title-a"], h2 a[href]');
+      const sn = item.querySelector('[data-result="snippet"], [data-testid="result-snippet"]');
+      if (a) addResult(a.innerText, a.href, sn ? sn.innerText : item.innerText);
+    });
+
+    // 2. Google 2026 primary organic web results first (a[jsname="UWckNb"]), then broader #search / div.g / generic SERPs
+    document.querySelectorAll('#rso a[jsname="UWckNb"][href]').forEach(function(node) {
+      const h3 = node.querySelector('h3, [role="heading"]');
+      const card = node.closest('[data-hveid], div.g, .MjjYud') || node.parentElement;
+      const sn = card && card.querySelector('.VwiC3b, [data-sncf], .IsZvec');
+      addResult(h3 ? h3.innerText : node.innerText, node.href, sn ? sn.innerText : (card ? card.innerText : ''));
+    });
+
+    document.querySelectorAll('#search a[href], div.g, div[data-sokoban-container], .result, .web-result, .search-result, [data-search-result]').forEach(function(node) {
+      if (node.tagName === 'A') {
+        const h3 = node.querySelector('h3, [role="heading"]');
+        if (!h3 && node.getAttribute('jsname') !== 'UWckNb') return;
+        const card = node.closest('[data-hveid], div.g, .MjjYud') || node.parentElement;
+        const sn = card && card.querySelector('.VwiC3b, [data-sncf], .IsZvec');
+        addResult(h3 ? h3.innerText : node.innerText, node.href, sn ? sn.innerText : (card ? card.innerText : ''));
+        return;
+      }
+      const a = node.querySelector('a[data-testid="result-title-a"], a[jsname="UWckNb"], h3 a[href], a.result__a[href], a[href]');
+      const h = node.querySelector('h3, h2, .result__title, .result-title');
+      const sn = node.querySelector('.VwiC3b, [data-sncf], .result__snippet, .result-snippet, p');
       if (a) {
         addResult((h && h.innerText) || a.innerText, a.href, sn && sn.innerText);
       }
@@ -849,22 +885,43 @@ class ChromiumBrowserManager(QObject):
     credential_saved = Signal(dict)
 
     _instance: Optional["ChromiumBrowserManager"] = None
+    _instance_lock = threading.RLock()
 
     @classmethod
     def get_instance(cls, storage_root: Optional[Path] = None) -> "ChromiumBrowserManager":
-        try:
-            import shiboken6
+        with cls._instance_lock:
+            try:
+                import shiboken6
 
-            if cls._instance is not None and not shiboken6.isValid(cls._instance):
-                cls._instance = None
-        except Exception:
-            pass
-        if cls._instance is None:
-            app = QApplication.instance()
-            cls._instance = ChromiumBrowserManager(storage_root=storage_root, parent=app)
-        elif storage_root is not None:
-            cls._instance.configure_storage(storage_root)
-        return cls._instance
+                if cls._instance is not None and not shiboken6.isValid(cls._instance):
+                    cls._instance = None
+            except Exception:
+                pass
+            if cls._instance is None:
+                app = QApplication.instance()
+                if app is not None and QThread.currentThread() != app.thread():
+                    done = threading.Event()
+                    holder: Dict[str, Any] = {}
+
+                    def _create_on_main():
+                        try:
+                            holder["inst"] = ChromiumBrowserManager(storage_root=storage_root, parent=app)
+                        except Exception as exc:
+                            holder["err"] = exc
+                        finally:
+                            done.set()
+
+                    QTimer.singleShot(0, app, _create_on_main)
+                    if not done.wait(10.0):
+                        raise TimeoutError("Timed out initializing ChromiumBrowserManager on main GUI thread.")
+                    if "err" in holder:
+                        raise holder["err"]
+                    cls._instance = holder["inst"]
+                else:
+                    cls._instance = ChromiumBrowserManager(storage_root=storage_root, parent=app)
+            elif storage_root is not None:
+                cls._instance.configure_storage(storage_root)
+            return cls._instance
 
     def __init__(self, storage_root: Optional[Path] = None, parent: Optional[QObject] = None):
         super().__init__(parent)
@@ -919,7 +976,7 @@ class ChromiumBrowserManager(QObject):
         if QThread.currentThread() == app.thread():
             return fn()
         envelope: Dict[str, Any] = {"fn": fn, "done": threading.Event()}
-        self._dispatch_requested.emit(envelope)
+        QTimer.singleShot(0, app, lambda env=envelope: self._execute_dispatched(env))
         if not envelope["done"].wait(max(1.0, float(timeout_sec))):
             raise TimeoutError("Embedded Chromium GUI operation timed out.")
         if "error" in envelope:

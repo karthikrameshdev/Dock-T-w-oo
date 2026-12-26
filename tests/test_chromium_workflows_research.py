@@ -527,3 +527,32 @@ def test_all_drawers_enforce_fixed_width_vertical_only_scroll_and_zero_button_cl
         timer.stop()
     drawer.close()
 
+
+def test_background_worker_thread_chromium_and_workflow_dispatch(qtbot, qapp, tmp_path, local_test_site):
+    """Ensure HTTP / scheduler worker threads safely instantiate and drive Chromium on the Qt main thread."""
+    ChromiumBrowserManager._instance = None
+    outcome = {}
+
+    def _worker():
+        try:
+            mgr = ChromiumBrowserManager.get_instance(storage_root=tmp_path)
+            res = mgr.open_url(f"{local_test_site}/research/qubits", tab_id="bg-worker", auto_login_vault=False)
+            outcome["title"] = res["title"]
+            outcome["text"] = res["text"]
+        except Exception as exc:
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=_worker, daemon=True)
+    worker.start()
+    qtbot.waitUntil(lambda: not worker.is_alive(), timeout=15000)
+    worker.join(timeout=1.0)
+    try:
+        assert "error" not in outcome, f"Worker thread failed: {outcome.get('error')}"
+        assert "Superconducting" in outcome["title"]
+        assert "millikelvin" in outcome["text"]
+    finally:
+        if ChromiumBrowserManager._instance is not None:
+            ChromiumBrowserManager._instance.shutdown()
+            ChromiumBrowserManager._instance = None
+
+

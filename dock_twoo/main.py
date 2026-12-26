@@ -118,7 +118,8 @@ def main() -> int:
     from dock_twoo.tracer import get_system_tracer
     from dock_twoo.browser import get_browser_manager
     tracer = get_system_tracer(config_mgr)
-    app.aboutToQuit.connect(lambda: get_browser_manager(config_mgr.config.get_storage_path()).shutdown())
+    browser_mgr = get_browser_manager(config_mgr.config.get_storage_path())
+    app.aboutToQuit.connect(browser_mgr.shutdown)
     app.aboutToQuit.connect(tracer.stop)
     app.aboutToQuit.connect(brain.shutdown)
     app.aboutToQuit.connect(lambda:print("[Dock T(w)oo] Clean application shutdown",flush=True))

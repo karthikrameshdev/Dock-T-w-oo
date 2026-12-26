@@ -247,6 +247,7 @@ class SchedulerAppWidget(BaseAttachedApp):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def refresh(self, *_):
+        wf_rows = []
         try:
             from dock_twoo.workflows import WorkflowStore
             wfs = WorkflowStore(self.config.get_storage_path() / 'workflows').list()
@@ -254,11 +255,28 @@ class SchedulerAppWidget(BaseAttachedApp):
             self.workflow_designer_btn.setToolTip(
                 f'Visual Workflow Designer · {len(wfs)} saved ({active_wfs} scheduled)'
             )
+            for wf in wfs:
+                if wf.get('trigger_type') == 'schedule':
+                    rep = wf.get('repeat', 'daily')
+                    wf_rows.append({
+                        'id': wf['id'],
+                        '_is_workflow': True,
+                        'title': f"⚡ {wf['name']}",
+                        'character_id': wf.get('character_id', 'default'),
+                        'local_start': wf.get('schedule_when', ''),
+                        'timezone': wf.get('timezone', local_zone()),
+                        'repeat': rep if rep in REPEATS else 'daily',
+                        'next_due': wf.get('next_due'),
+                        'enabled': 1 if wf.get('enabled') else 0,
+                        'description': wf.get('description', ''),
+                    })
         except Exception:
             pass
         query = self.search.text().casefold().strip()
         scope = self.filter.currentData()
-        rows = [row for row in self.store.list() if query in row['title'].casefold()
+        combined = list(self.store.list()) + wf_rows
+        combined.sort(key=lambda r: (0 if r['enabled'] else 1, r['next_due'] if r['next_due'] is not None else float('inf'), r['title']))
+        rows = [row for row in combined if query in row['title'].casefold()
                 and (scope == 'all' or reminder_state(row).casefold() == scope)]
         signature = repr((rows, query, scope))
         if signature == self._signature:return
@@ -337,14 +355,25 @@ class SchedulerAppWidget(BaseAttachedApp):
     def toggle(self):
         row = self.selected()
         if row:
-            try:self.store.set_enabled(row['id'], not row['enabled'])
+            try:
+                if row.get('_is_workflow'):
+                    from dock_twoo.workflows import WorkflowStore
+                    WorkflowStore(self.config.get_storage_path() / 'workflows').set_enabled(row['id'], not row['enabled'])
+                else:
+                    self.store.set_enabled(row['id'], not row['enabled'])
             except ValueError as exc:self.details.setText(str(exc));return
+            self._signature = None
             self.refresh()
 
     def remove(self):
         row = self.selected()
         if row:
-            self.store.delete(row['id'])
+            if row.get('_is_workflow'):
+                from dock_twoo.workflows import WorkflowStore
+                WorkflowStore(self.config.get_storage_path() / 'workflows').delete(row['id'])
+            else:
+                self.store.delete(row['id'])
+            self._signature = None
             self.refresh()
 
     def open_workflow_designer(self):
