@@ -278,7 +278,7 @@ class DockWindow(QWidget):
         self.on_config_updated(self.config_manager.config)
 
     def _refresh_app_data(self, ident):
-        if ident in ('scheduler', 'tasks', 'summary', 'tracer', 'meetings') and ident in self.attached_window._apps:
+        if ident in ('scheduler', 'tasks', 'summary', 'tracer', 'meetings', 'browser') and ident in self.attached_window._apps:
             self.attached_window._apps[ident].refresh()
         if ident == 'notes' and ident in self.attached_window._apps:
             widget = self.attached_window._apps[ident]

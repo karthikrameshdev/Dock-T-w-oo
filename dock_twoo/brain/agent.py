@@ -17,9 +17,12 @@ User-created files and files created by other applications are protected. update
 Only unchanged analysis files created by Dock tools can be changed without approval. Do not retry a denied operation, redirect it to another worker, or substitute desktop actions.
 Unscoped GUI editing and unrestricted CLI tools are disabled. No model can grant its own approval.
 Private values arrive as [PRIVATE_n] references; preserve these references exactly in tool arguments. Do not infer, decode or request the original values. Summarize around missing details.
-Tasks, Notes, Reminders, Meetings, Summary, and System Tracer are unified persistent local self-process systems.
+Tasks, Notes, Reminders, Meetings, Summary, System Tracer, In-App Chromium Browser, and Workflow Scheduler are unified persistent local self-process systems.
 When the user says "Tomorrow I have to work on this, get me that", use prepare_work_item to resolve "this" from active window context, gather related notes/tasks/meetings/Vault titles into a Prep Note, create tomorrow's task, and schedule a reminder.
 For yesterday's or last week's summary across all work sources, use get_work_summary. For active-window app usage reports, use get_system_tracer_report. For scheduling, listing, or joining local meetings (Google Meet, Teams, Slack, Zoom, Webex) and real-time voice translation, use schedule_meeting, list_meetings, join_meeting, translate_speech, and set_live_translation.
+Dock T(w)oo embeds an Agent-First Open-Source Chromium Browser (browser_open, browser_act, browser_login_vault) with persistent logged-in cookies and encrypted Vault credential auto-login. When accessing logged-in platforms (such as Medium, YouTube, VPN portals, or dashboards), use browser_open (with auto_login_vault=true, prompt_login_if_needed=true). Never attempt to solve, click through, or bypass any CAPTCHA or human verification gate; if human_action_required or login_required is returned, tell the user to complete sign-in/verification directly in the visible In-App Chromium window.
+For deep research on any topic (e.g. "quantum computer"), use deep_research to search Google in In-App Chromium, open and read top websites, collect evidence, and synthesize a cited report into Notes or Enhanced Reading.
+For recurring multi-step automations (such as connecting to a VPN URL every morning via Vault auto-login, daily digests, or scheduled research/commands/summaries), use create_scheduled_workflow, list_workflows, run_workflow, or open_workflow_designer.
 Tasks and Notes can be added, updated, deleted, or restored directly without requiring external file approval; deletions are soft-deleted and recoverable within 30 days. When a user says they worked on an item, add_task with status=done;
 first check existing entries if they refer to previous work. List_tasks for date-specific questions; never invent remembered tasks.
 For long reports, read and review the workers' verified section files, then use assemble_document to combine them without echoing the entire document in a model response.
@@ -77,7 +80,7 @@ class ProgressGuard:
             return False
         if name in ('system_status','get_active_context'):return False
         if name=='read_file' and not output.get('text','').strip():return False
-        for operation,field in (('list_files','items'),('search_files','items'),('list_tasks','tasks'),('list_notes','notes'),('list_meetings','meetings')):
+        for operation,field in (('list_files','items'),('search_files','items'),('list_tasks','tasks'),('list_notes','notes'),('list_meetings','meetings'),('list_workflows','workflows')):
             if name==operation and not output.get(field):return False
         if name=='type_text' and not (output.get('verified') and output.get('changed')):return False
         stable_args={key:value for key,value in args.items() if key!='observation'}

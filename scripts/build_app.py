@@ -47,7 +47,7 @@ def main():
     system=platform.system();build=ROOT/'build';build.mkdir(exist_ok=True)
     icon_darwin = ROOT / 'assets' / 'DockTwoo.icns'
     icon_win = ROOT / 'assets' / 'DockTwoo.ico'
-    imports=['dock_twoo','sherpa_onnx','kokoro_onnx','espeakng_loader','onnxruntime','sounddevice','tokenizers','grpc','truststore']
+    imports=['dock_twoo','PySide6.QtWebEngineCore','PySide6.QtWebEngineWidgets','PySide6.QtWebChannel','sherpa_onnx','kokoro_onnx','espeakng_loader','onnxruntime','sounddevice','tokenizers','grpc','truststore']
     if system == 'Darwin':
         imports += ['objc', 'AppKit', 'ApplicationServices', 'HIServices', 'Quartz', 'CoreText']
     spec=f'''from PyInstaller.utils.hooks import collect_all, collect_submodules

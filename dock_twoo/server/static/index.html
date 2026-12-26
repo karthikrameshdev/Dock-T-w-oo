@@ -121,6 +121,10 @@
               <span class="nav-icon" aria-hidden="true" style="--nav-icon:url('/icons/vault.svg')"></span>
               <span class="nav-label">Vault Security</span>
             </button>
+            <button class="nav-item" data-page="page-workflows">
+              <span class="nav-icon" aria-hidden="true" style="--nav-icon:url('/icons/browser.svg')"></span>
+              <span class="nav-label">Chromium &amp; Workflows</span>
+            </button>
             <button class="nav-item" data-page="page-apps">
               <span class="nav-icon" aria-hidden="true" style="--nav-icon:url('/icons/apps.svg')"></span>
               <span class="nav-label">Dock Apps Manager</span>
@@ -1006,6 +1010,39 @@
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Page: In-App Chromium & Visual Workflow Designer -->
+        <div class="page-view" id="page-workflows">
+          <div class="page-header">
+            <h2>In-App Open-Source Chromium &amp; Visual Workflow Designer</h2>
+            <p>Agent-controlled embedded Chromium browser with Vault auto-login, multi-source Deep Research, and workflow-driven scheduling</p>
+          </div>
+
+          <div class="settings-card">
+            <h3>Visual Workflow Designer &amp; Advanced Scheduler</h3>
+            <p style="color: var(--text-muted, #94a3b8); font-size: 13px; line-height: 1.5; margin-bottom: 16px;">
+              Build multi-step automated schedules (Morning VPN Auto-Connect with Vault sign-in, Google Deep Research briefings,
+              logged-in Medium/YouTube digests, guarded commands, and daily Work Summaries) in the dedicated Visual Workflow Designer.
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+              <a href="/workflows.html" class="btn btn-primary" style="text-decoration: none; display: inline-flex; align-items: center; gap: 8px;">
+                ⚡ Launch Visual Workflow Designer
+              </a>
+              <a href="/workflows.html" target="_blank" rel="noopener" class="btn btn-secondary" style="text-decoration: none;">
+                Open Designer in New Tab
+              </a>
+            </div>
+          </div>
+
+          <div class="settings-card" style="margin-top: 16px;">
+            <h3>Agent-First Embedded Chromium &amp; Vault Credentials</h3>
+            <p style="color: var(--text-muted, #94a3b8); font-size: 13px; line-height: 1.5;">
+              Open the <strong>Browser</strong> icon on Dock T(w)oo and sign into any platform once (VPN portal, Medium, YouTube, dashboards).
+              Cookies persist in <code>~/.dock2/browser/chromium_profile</code>, and saved credentials are encrypted with AES-256-GCM inside
+              <strong>Vault</strong> so future agent tasks and scheduled workflows authenticate automatically without exposing secrets to any model.
+            </p>
           </div>
         </div>
 

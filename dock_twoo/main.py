@@ -62,12 +62,14 @@ def main() -> int:
             import AppKit
             import ApplicationServices as AX
         from dock_twoo.brain.catalog import characters
+        from dock_twoo.browser import chromium_engine_info
         raw_logo = IconManager.get_instance().get_raw_svg('logo')
         if not raw_logo:
             raise RuntimeError('Assets / SVG icons missing from installation!')
+        cinfo = chromium_engine_info()
         import json
         ax_trusted = bool(AX.AXIsProcessTrusted()) if sys.platform == 'darwin' else True
-        print(json.dumps({'characters':len(characters()),'runtime':'ready','frozen':bool(getattr(sys,'frozen',False)),'icons':'ready','ax_trusted':ax_trusted}),flush=True)
+        print(json.dumps({'characters':len(characters()),'runtime':'ready','frozen':bool(getattr(sys,'frozen',False)),'icons':'ready','chromium':cinfo.get('chromium_version','ready'),'ax_trusted':ax_trusted}),flush=True)
         return 0
 
     # Enable high-DPI scaling
@@ -114,7 +116,9 @@ def main() -> int:
     try:get_keep_awake().bind(config_mgr)
     except Exception as exc:brain.notifications.show('Could not restore Keep Live: '+str(exc))
     from dock_twoo.tracer import get_system_tracer
+    from dock_twoo.browser import get_browser_manager
     tracer = get_system_tracer(config_mgr)
+    app.aboutToQuit.connect(lambda: get_browser_manager(config_mgr.config.get_storage_path()).shutdown())
     app.aboutToQuit.connect(tracer.stop)
     app.aboutToQuit.connect(brain.shutdown)
     app.aboutToQuit.connect(lambda:print("[Dock T(w)oo] Clean application shutdown",flush=True))

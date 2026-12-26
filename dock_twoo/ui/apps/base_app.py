@@ -15,6 +15,7 @@ DESCRIPTIONS = {
     'tasks': 'Your work, organized by day.',
     'summary': 'Cross-workspace work & focus summary.',
     'tracer': 'Active foreground window analytics.',
+    'browser': 'Agent-controlled Open-Source Chromium.',
     'meetings': 'Connected local apps, organized by date.',
     'scheduler': 'Make time for what matters.',
     'vault': 'Your private, encrypted workspace.',

@@ -91,13 +91,14 @@ From quick encrypted credential lookups in **Vault**, fast scratchpad notes in *
 
 | Item | Type | Description |
 |---|---|---|
-| **Scheduler** | App (Top) | Civil-time reminders & recurrence alerts synced automatically with Tasks and Meetings. |
+| **Scheduler** | App (Top) | Workflow-driven Advanced Scheduler & civil-time reminders with a built-in **Visual Workflow Designer** (`/workflows.html`) for automated VPN sign-ins, Deep Research, guarded commands, and daily summaries. |
 | **Meetings** | App (Top) | Date-wise meeting management connected locally to **Google Meet**, **Microsoft Teams**, **Slack**, **Zoom**, **Webex**, and `.ics` calendars, with **real-time multi-voice recognition & voice translation**. |
 | **Tasks** | App (Top) | Persistent dated work log with cross-entity links to Prep Notes, Meetings, and Reminders. |
 | **Summary** | App (Top) | Unified cross-workspace summary engine generating **Yesterday**, **Last Week**, **Today**, and custom-range digests across Tasks, Notes, Scheduler, Meetings, System Tracer, and Voice logs. |
 | **Notes** | App (Top) | Fast scratchpad, meeting minutes, and proactive preparation briefs with markdown preview and debounced atomic auto-save. |
-| **Vault** | App (Top) | Zero-knowledge AES-256-GCM encrypted credential store with 4-digit PIN and macOS Touch ID. |
+| **Vault** | App (Top) | Zero-knowledge AES-256-GCM encrypted credential store with 4-digit PIN, macOS Touch ID, and automatic origin-verified sign-in for In-App Chromium. |
 | **System Tracer** | App (Top) | Active-window-only application usage & engagement analytics (strictly excludes minimized, hidden, background, and AFK windows) with start/pause controls and exportable reports. |
+| **Browser** | App (Top) | Baked-in **Agent-First Open-Source Chromium** browser with persistent logged-in cookies, encrypted **Vault** credential capture & auto-login, and multi-source **Deep Research**. |
 | **•••** | Divider | Subtle 3-dots separator above system controls. |
 | **Keep Awake / Live Trail / Dashboard** | Controls | Prevent idle sleep, inspect live model/tool traces, and view provider token usage. |
 | **Settings** | Launcher | Sliders icon — opens the Web Configuration Console (`http://127.0.0.1:28842`). |

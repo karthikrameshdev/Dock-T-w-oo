@@ -92,7 +92,7 @@ def migrate_storage_data(old_root: Path, new_root: Path) -> Dict[str, Any]:
         with target.open('xb') as out, source.open('rb') as inp:
             shutil.copyfileobj(inp, out)
         shutil.copystat(source, target)
-    for sub in ('notes', 'tasks', 'scheduler', 'meetings', 'tracer', 'vault', 'models', 'voice'):
+    for sub in ('notes', 'tasks', 'scheduler', 'meetings', 'tracer', 'browser', 'workflows', 'vault', 'models', 'voice'):
         (new_path / sub).mkdir(parents=True, exist_ok=True)
     return {'success': True, 'old_path': str(old_path), 'new_path': str(new_path),
             'migrated_items': sorted(migrated_items), 'file_count': len(planned)}
@@ -170,6 +170,7 @@ def get_default_apps() -> List[DockAppItem]:
             is_bottom=False,
         ),
         DockAppItem(id="tracer",name="System Tracer",icon="tracer",tooltip="System Tracer · Active Window Usage"),
+        DockAppItem(id="browser",name="Browser",icon="browser",tooltip="Chromium Browser · Agent & Vault Sessions"),
         DockAppItem(
             id="div_settings",
             name="Divider",
@@ -249,6 +250,10 @@ def get_default_app_settings() -> Dict[str, Dict[str, Any]]:
             "default_platform": "google_meet",
             "auto_reminder": True,
             "multi_voice_enabled": True,
+        },
+        "browser": {
+            "auto_save_logins": True,
+            "block_ads_and_trackers": True,
         },
     }
 
@@ -493,9 +498,9 @@ class ConfigManager(QObject):
                     # Add new apps without resetting the user's order or settings.
                     app_ids = {a.id for a in self._config.apps}
                     for addition in get_default_apps():
-                        if addition.id in ('tasks','scheduler','meetings','summary','tracer','keep_awake','dashboard','activity') and addition.id not in app_ids:
+                        if addition.id in ('tasks','scheduler','meetings','summary','tracer','browser','keep_awake','dashboard','activity') and addition.id not in app_ids:
                             index = next((i for i,a in enumerate(self._config.apps) if a.id == ('settings' if addition.id in ('keep_awake','dashboard','activity') else 'vault')),len(self._config.apps))
-                            if addition.id=='tracer' and index < len(self._config.apps):
+                            if addition.id in ('tracer','browser') and index < len(self._config.apps):
                                 index = index + 1
                             if addition.id=='dashboard':
                                 settings_index=next((i for i,a in enumerate(self._config.apps) if a.id=='settings'),index)

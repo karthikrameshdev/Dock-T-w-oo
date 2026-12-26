@@ -21,7 +21,7 @@ def test_svg_icons_exist():
         "logo", "apps", "calendar", "star", "weather", "vault",
         "notes", "checklist", "team", "bookmark", "bell", "chat",
         "sliders", "headset", "feedback", "more", "brain",
-        "summary", "tracer", "meetings",
+        "summary", "tracer", "meetings", "browser",
     ]
     for name in required:
         file = icons_dir / f"{name}.svg"
@@ -34,7 +34,7 @@ def test_render_standard_sized_pixmaps(qapp):
 
     for size in standard_sizes:
         # Test app icons
-        for icon_name in ("apps", "calendar", "vault", "notes", "brain", "logo", "summary", "tracer", "meetings"):
+        for icon_name in ("apps", "calendar", "vault", "notes", "brain", "logo", "summary", "tracer", "meetings", "browser"):
             pixmap = mgr.render_pixmap(
                 name=icon_name,
                 size=size,

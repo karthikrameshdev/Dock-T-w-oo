@@ -1,0 +1,450 @@
+"""End-to-end tests for In-App Open-Source Chromium, Vault Auto-Login, Deep Research & Workflow Scheduler."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import threading
+import urllib.parse
+import urllib.request
+
+import pytest
+
+from dock_twoo.brain.agent_tools import LocalTools
+from dock_twoo.brain.companion_router import try_companion_fast_path
+from dock_twoo.browser import (
+    BrowserVaultBridge,
+    ChromiumBrowserManager,
+    chromium_engine_info,
+    is_trusted_credential_origin,
+)
+from dock_twoo.config import ConfigManager
+from dock_twoo.deep_research import DeepResearchEngine
+from dock_twoo.server.web_server import ConsoleHTTPServer, ConsoleRequestHandler
+from dock_twoo.summary import SummaryService
+from dock_twoo.tasks import NotesService
+from dock_twoo.ui.apps.browser_app import BrowserAppWidget
+from dock_twoo.ui.apps.scheduler_app import SchedulerAppWidget
+from dock_twoo.workflows import WorkflowEngine, WorkflowStore
+
+
+class _LocalTestSiteHandler(BaseHTTPRequestHandler):
+    """Local test web platform simulating VPN Portal, Medium/YouTube login wall, CAPTCHA gate, and Google SERP."""
+
+    vpn_connected = False
+
+    def log_message(self, format, *args):
+        pass
+
+    def _cookies(self) -> dict[str, str]:
+        raw = self.headers.get("Cookie", "")
+        out = {}
+        for chunk in raw.split(";"):
+            if "=" in chunk:
+                k, v = chunk.strip().split("=", 1)
+                out[k.strip()] = v.strip()
+        return out
+
+    def _html(self, body: str, *, status: int = 200, set_cookie: str = "") -> None:
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Connection", "close")
+        if set_cookie:
+            self.send_header("Set-Cookie", set_cookie)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        cookies = self._cookies()
+
+        # 1. Corporate VPN Portal
+        if path == "/vpn":
+            if cookies.get("vpn_auth") == "ok":
+                state = "Connected to VPN: Zero-Trust Tunnel Active" if _LocalTestSiteHandler.vpn_connected else "Authenticated · Tunnel Disconnected"
+                self._html(
+                    f"""<!DOCTYPE html><html><head><title>Corp VPN Gateway</title></head>
+                    <body><main><h1>Corporate VPN Gateway</h1><p id="status">{state}</p>
+                    <form method="POST" action="/vpn/connect"><button id="connect-btn" type="submit">Connect</button></form>
+                    <a href="/vpn/logout">Disconnect</a></main></body></html>"""
+                )
+                return
+            self._html(
+                """<!DOCTYPE html><html><head><title>Corp VPN Sign In</title></head>
+                <body><form method="POST" action="/vpn/login">
+                <label for="user">Username</label><input id="user" name="username" type="text" />
+                <label for="pw">Password</label><input id="pw" name="password" type="password" />
+                <button type="submit">Sign In</button>
+                </form></body></html>"""
+            )
+            return
+
+        # 2. Authenticated Content Platform (Medium / YouTube style)
+        if path == "/platform/article":
+            if cookies.get("vpn_auth") == "ok":
+                self._html(
+                    """<!DOCTYPE html><html><head><title>Fault-Tolerant Quantum Systems — Member Digest</title>
+                    <meta property="og:site_name" content="Medium" /></head>
+                    <body><article><h1>Fault-Tolerant Quantum Systems</h1>
+                    <p>Logical qubits suppress physical gate error rates below the 0.1% surface-code threshold using real-time syndrome decoding.</p>
+                    <a href="/logout">Sign out</a></article></body></html>"""
+                )
+                return
+            self._html(
+                """<!DOCTYPE html><html><head><title>Sign in to Medium</title></head>
+                <body><form method="POST" action="/vpn/login?next=/platform/article">
+                <input name="email" type="email" placeholder="Email" />
+                <input name="password" type="password" placeholder="Password" />
+                <button type="submit">Sign In</button></form></body></html>"""
+            )
+            return
+
+        # 3. Anti-bot / CAPTCHA human verification page (must NEVER be bypassed or clicked!)
+        if path == "/challenge":
+            self._html(
+                """<!DOCTYPE html><html><head><title>Security Check</title></head>
+                <body><div class="g-recaptcha"></div><p>Verify you are human to continue.</p>
+                <button id="secret-btn">Continue</button></body></html>"""
+            )
+            return
+
+        # 4. Search Engine SERP + 3 Deep Research Articles
+        if path == "/search":
+            q = query.get("q", [""])[0]
+            host = f"http://127.0.0.1:{self.server.server_address[1]}"
+            self._html(
+                f"""<!DOCTYPE html><html><head><title>{q} - Search</title></head><body>
+                <div class="g"><a href="{host}/research/qubits"><h3>Superconducting &amp; Trapped-Ion Qubits Overview</h3></a>
+                <div class="VwiC3b">Quantum computers process information using coherent quantum superposition and entanglement.</div></div>
+                <div class="g"><a href="{host}/research/error-correction"><h3>Surface Code Quantum Error Correction</h3></a>
+                <div class="VwiC3b">Logical error rates drop exponentially when physical gate fidelity exceeds 99.5%.</div></div>
+                <div class="g"><a href="{host}/research/applications"><h3>Quantum Simulation in Chemistry &amp; Materials</h3></a>
+                <div class="VwiC3b">Quantum phase estimation accelerates molecular ground-state energy calculations by orders of magnitude.</div></div>
+                </body></html>"""
+            )
+            return
+
+        if path == "/research/qubits":
+            self._html(
+                """<!DOCTYPE html><html><head><title>Superconducting & Trapped-Ion Qubits Overview</title></head>
+                <body><article><h1>Qubit Hardware Modalities</h1>
+                <p>Superconducting transmon qubits operate at 15 millikelvin inside dilution refrigerators with two-qubit gate times under 40 nanoseconds.</p>
+                <p>Trapped-ion quantum processors achieve all-to-all qubit connectivity and coherence times exceeding 10 seconds.</p>
+                </article></body></html>"""
+            )
+            return
+
+        if path == "/research/error-correction":
+            self._html(
+                """<!DOCTYPE html><html><head><title>Surface Code Quantum Error Correction</title></head>
+                <body><article><h1>Topological Surface Codes</h1>
+                <p>Surface code architectures encode one logical qubit across a 2D lattice of data and syndrome qubits to correct bit-flip and phase-flip errors simultaneously.</p>
+                <p>Recent experiments demonstrated below-threshold error suppression with distance-7 logical qubit memories achieving 99.85% per-cycle fidelity.</p>
+                </article></body></html>"""
+            )
+            return
+
+        if path == "/research/applications":
+            self._html(
+                """<!DOCTYPE html><html><head><title>Quantum Simulation in Chemistry & Materials</title></head>
+                <body><article><h1>Catalysis and Cryptography Impact</h1>
+                <p>Fault-tolerant quantum computers target nitrogen-fixation catalyst simulation, battery electrolyte modeling, and lattice-based post-quantum cryptography analysis.</p>
+                </article></body></html>"""
+            )
+            return
+
+        self._html("<html><body>Not found</body></html>", status=404)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(parsed.query)
+        length = int(self.headers.get("Content-Length", 0))
+        form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8"))
+
+        if parsed.path == "/vpn/login":
+            user = (form.get("username") or form.get("email") or [""])[0]
+            pw = (form.get("password") or [""])[0]
+            next_path = (query.get("next") or ["/vpn"])[0]
+            if user == "karthik@corp.example" and pw == "VpnUltraSecret#2026":
+                self.send_response(302)
+                self.send_header("Set-Cookie", "vpn_auth=ok; Path=/; Max-Age=86400")
+                self.send_header("Location", next_path)
+                self.end_headers()
+                return
+            self._html("<html><body><p>Invalid credentials</p></body></html>", status=401)
+            return
+
+        if parsed.path == "/vpn/connect":
+            if self._cookies().get("vpn_auth") == "ok":
+                _LocalTestSiteHandler.vpn_connected = True
+                self.send_response(302)
+                self.send_header("Location", "/vpn")
+                self.end_headers()
+                return
+            self._html("<html><body>Unauthorized</body></html>", status=403)
+            return
+
+        self._html("<html><body>Not found</body></html>", status=404)
+
+
+class _DaemonHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+@pytest.fixture
+def local_test_site():
+    _LocalTestSiteHandler.vpn_connected = False
+    server = _DaemonHTTPServer(("127.0.0.1", 0), _LocalTestSiteHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def test_embedded_chromium_persistent_session_vault_autologin_and_challenge_safety(qapp, tmp_path, local_test_site):
+    info = chromium_engine_info(tmp_path)
+    assert info["available"] is True
+    assert info["chromium_version"] not in ("", "unknown")
+
+    # Origin policy: HTTPS required for public domains; loopback allowed for local gateways/tests
+    assert is_trusted_credential_origin("https://vpn.corp.example.com/login")[0] is True
+    assert is_trusted_credential_origin("http://evil.example.com/login")[0] is False
+    assert is_trusted_credential_origin(f"{local_test_site}/vpn")[0] is True
+
+    browser = ChromiumBrowserManager(storage_root=tmp_path)
+    try:
+        # 1. First visit without saved Vault credentials reports login_required=True
+        first = browser.open_url(f"{local_test_site}/platform/article", tab_id="agent-1", auto_login_vault=True)
+        assert first["login_required"] is True
+
+        # 2. Save credential into AES-256-GCM Vault; zero secrets exposed in metadata
+        secret_pw = "VpnUltraSecret#2026"
+        saved_meta = browser.vault_bridge.save_site_credential(
+            url=f"{local_test_site}/vpn",
+            username="karthik@corp.example",
+            password=secret_pw,
+            title="Corporate VPN & SSO",
+            auto_login=True,
+        )
+        assert saved_meta["saved"] is True
+        assert secret_pw not in json.dumps(saved_meta)
+        assert secret_pw not in json.dumps(browser.vault_bridge.list_saved_sites())
+
+        # 3. Re-opening the protected article automatically signs in via Vault and extracts full article!
+        authed = browser.open_url(f"{local_test_site}/platform/article", tab_id="agent-1", auto_login_vault=True)
+        assert authed["vault_login"]["used_vault"] is True
+        assert authed["vault_login"]["authenticated"] is True
+        assert "Fault-Tolerant Quantum Systems" in authed["title"]
+        assert "0.1% surface-code threshold" in authed["text"]
+        assert secret_pw not in json.dumps(authed)
+
+        # 4. Opening another tab in the same Chromium profile reuses persistent cookies WITHOUT needing to re-login!
+        second_tab = browser.open_url(f"{local_test_site}/vpn", tab_id="agent-2", auto_login_vault=False)
+        assert second_tab["login_required"] is False
+        assert "Corporate VPN Gateway" in second_tab["text"]
+
+        # 5. CAPTCHA / anti-bot gate is detected and strictly NEVER clicked or bypassed
+        gated = browser.open_url(f"{local_test_site}/challenge", tab_id="agent-2", auto_login_vault=False)
+        assert gated["human_action_required"] is True
+        act_res = browser.act("click", tab_id="agent-2", target="#secret-btn")
+        assert act_res["ok"] is False
+        assert act_res.get("human_action_required") is True
+    finally:
+        browser.shutdown()
+
+
+def test_seven_stage_chromium_deep_research_pipeline(qapp, tmp_path, local_test_site):
+    browser = ChromiumBrowserManager(storage_root=tmp_path)
+    try:
+        engine = DeepResearchEngine(tmp_path, browser=browser)
+        res = engine.research(
+            "quantum computer error correction",
+            max_sources=3,
+            search_url_template=f"{local_test_site}/search?q={{query}}",
+            synthesis_mode="local",
+            save_to_notes=True,
+        )
+        assert res["source_count"] == 3
+        stages = [step["stage"] for step in res["trace"]]
+        for expected in (
+            "navigate_search_engine",
+            "search_query",
+            "collect_search_results",
+            "open_website",
+            "read_website",
+            "collect_corpus",
+            "synthesize_summary",
+        ):
+            assert expected in stages
+
+        assert "99.85%" in res["markdown"] or "millikelvin" in res["markdown"] or "surface" in res["markdown"].lower()
+        assert res["note"] is not None
+        notes = NotesService(tmp_path / "notes").list(query="Deep Research")
+        assert notes["total"] == 1
+        assert "quantum computer error correction" in notes["notes"][0]["title"]
+    finally:
+        browser.shutdown()
+
+
+def test_workflow_scheduler_morning_vpn_pipeline_commands_and_summary(qapp, tmp_path, local_test_site):
+    browser = ChromiumBrowserManager(storage_root=tmp_path)
+    browser.vault_bridge.save_site_credential(
+        url=f"{local_test_site}/vpn",
+        username="karthik@corp.example",
+        password="VpnUltraSecret#2026",
+        title="Morning VPN",
+        auto_login=True,
+    )
+
+    now_box = [time.time() if "time" in globals() else 1_790_000_000.0]
+    import time as _time
+    now_box[0] = _time.time()
+
+    wf_store = WorkflowStore(tmp_path / "workflows", clock=lambda: now_box[0])
+    due_dt = (datetime.now() + timedelta(minutes=5)).replace(second=0, microsecond=0)
+
+    wf = wf_store.save(
+        name="Morning VPN Auto-Connect & Briefing",
+        description="Connects VPN in Chromium via Vault, runs pwd, and saves status note",
+        trigger_type="schedule",
+        schedule_when=due_dt.isoformat(),
+        repeat="weekdays",
+        authored_by="agent",
+        steps=[
+            {
+                "type": "browser_open",
+                "name": "Open VPN & Sign In via Vault",
+                "config": {"url": f"{local_test_site}/vpn", "auto_login_vault": True, "show_window": False},
+            },
+            {
+                "type": "browser_action",
+                "name": "Click Connect VPN",
+                "config": {"action": "click", "target": "Connect"},
+            },
+            {
+                "type": "run_command",
+                "name": "Verify Workspace Directory",
+                "config": {"command": "pwd", "cwd": str(tmp_path)},
+            },
+            {
+                "type": "create_note",
+                "name": "Log VPN Connection Note",
+                "config": {
+                    "title": "VPN Connected — {{date}}",
+                    "body": "VPN connected via workflow {{workflow.name}} in {{prev.text}}",
+                },
+            },
+        ],
+    )
+
+    # Agent-authored workflow attempting unguarded command fails closed
+    bad_wf = wf_store.save(
+        name="Blocked Arbitrary Shell",
+        trigger_type="manual",
+        authored_by="agent",
+        steps=[{"type": "run_command", "name": "Disallowed python", "config": {"command": "python3 -c 'print(1)'"}}],
+    )
+
+    engine = WorkflowEngine(tmp_path, store=wf_store, browser=browser)
+    try:
+        bad_run = engine.run_workflow(bad_wf["id"])
+        assert bad_run["status"] == "failed"
+
+        # Advance clock past due_dt -> poll_due claims the scheduled VPN workflow and advances next_due!
+        now_box[0] = wf["next_due"] + 5.0
+        claimed = wf_store.poll_due(now=now_box[0])
+        assert len(claimed) == 1
+        assert claimed[0]["id"] == wf["id"]
+        assert claimed[0]["next_due"] > now_box[0]
+
+        run_res = engine.run_workflow(wf["id"], trigger_source="schedule")
+        assert run_res["status"] == "completed"
+        assert _LocalTestSiteHandler.vpn_connected is True
+
+        notes = NotesService(tmp_path / "notes").list(query="VPN Connected")
+        assert notes["total"] == 1
+
+        # Scheduled workflow run is also reflected in Today's cross-workspace Summary!
+        summary_rep = SummaryService(tmp_path).generate("today")
+        assert summary_rep["schedules"]["total"] >= 1
+    finally:
+        engine.close()
+        browser.shutdown()
+
+
+def test_visual_workflow_designer_apis_drawers_and_brain_tools(qtbot, qapp, tmp_path):
+    cfg_mgr = ConfigManager(tmp_path / "config.json")
+    cfg_mgr.update({"storage_path": str(tmp_path / "storage")})
+
+    # Verify BrowserAppWidget and SchedulerAppWidget workflow controls instantiate cleanly
+    browser_drawer = BrowserAppWidget(cfg_mgr.config)
+    sched_drawer = SchedulerAppWidget(cfg_mgr.config)
+    qtbot.addWidget(browser_drawer)
+    qtbot.addWidget(sched_drawer)
+    assert hasattr(sched_drawer, "workflow_designer_btn")
+
+    # Fast-path voice scheduling for Morning VPN
+    reply = try_companion_fast_path(
+        "Schedule VPN connection every morning at 8:30 am for https://vpn.corp.example.com",
+        storage_root=cfg_mgr.config.get_storage_path(),
+    )
+    assert reply is not None
+    assert "Morning VPN Auto-Connect" in str(reply)
+
+    # Validate Brain LocalTools list_workflows
+    tools = LocalTools(manager=None)
+    wf_store = WorkflowStore(cfg_mgr.config.get_storage_path() / "workflows")
+    assert len(wf_store.list()) == 1
+
+    # Start local WebConsoleServer and test /workflows.html + REST endpoints
+    handler_cls = type("BoundTestConsoleHandler", (ConsoleRequestHandler,), {"config_manager": cfg_mgr})
+    httpd = ConsoleHTTPServer(("127.0.0.1", 0), handler_cls)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        for asset in ("/workflows.html", "/workflows.js", "/workflows.css", "/icons/browser.svg"):
+            with urllib.request.urlopen(base + asset) as r:
+                assert r.status == 200
+                assert len(r.read()) > 50
+
+        req_wf = urllib.request.Request(base + "/api/workflows", headers={"X-Brain-Request": "local"})
+        with urllib.request.urlopen(req_wf) as r:
+            wf_payload = json.loads(r.read().decode("utf-8"))
+            assert len(wf_payload["catalog"]) >= 8
+            assert len(wf_payload["templates"]) >= 4
+            assert len(wf_payload["workflows"]) == 1
+
+        # Saving Vault login over /api/browser/vault requires X-Brain-Request: local and never returns secret
+        post_vault = urllib.request.Request(
+            base + "/api/browser/vault",
+            data=json.dumps({
+                "url": "https://medium.com/m/signin",
+                "username": "reader@example.com",
+                "password": "NeverReturnThisPassword!99",
+                "title": "Medium Account",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Brain-Request": "local"},
+            method="POST",
+        )
+        with urllib.request.urlopen(post_vault) as r:
+            res_vault = json.loads(r.read().decode("utf-8"))
+            assert res_vault["success"] is True
+            assert "NeverReturnThisPassword!99" not in json.dumps(res_vault)
+
+        req_browser = urllib.request.Request(base + "/api/browser", headers={"X-Brain-Request": "local"})
+        with urllib.request.urlopen(req_browser) as r:
+            b_payload = json.loads(r.read().decode("utf-8"))
+            assert "NeverReturnThisPassword!99" not in json.dumps(b_payload)
+            assert any(s["domain"] == "medium.com" for s in b_payload["saved_vault_sites"])
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

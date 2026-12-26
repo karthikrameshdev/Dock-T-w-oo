@@ -42,6 +42,7 @@ class ConsoleHTTPServer(ThreadingHTTPServer):
     # Several console tabs, the native dashboard and the character renderer can
     # load together. The default five-connection backlog drops those bursts.
     request_queue_size = 64
+    daemon_threads = True
 
     def __init__(self,*args,**kwargs):
         self.activity_store = None
@@ -147,12 +148,36 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
             except (BrokenPipeError,ConnectionResetError):pass
             except Exception as exc:self._json(400,{'error':str(exc)})
             return
-        if path in ('/api/brain/model','/api/brain/ecosystem','/api/brain/awake','/api/tasks','/api/keep-awake','/api/summary','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation'):
+        if path in ('/api/brain/model','/api/brain/ecosystem','/api/brain/awake','/api/tasks','/api/keep-awake','/api/summary','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation','/api/browser','/api/workflows'):
             if not self._local_control():
                 self._json(HTTPStatus.FORBIDDEN,{'success':False,'error':'Use the local application console.'});return
             try:
                 from urllib.parse import parse_qs,urlsplit
                 query=parse_qs(urlsplit(self.path).query)
+                if path=='/api/browser':
+                    from dock_twoo.browser import BrowserHistoryStore, BrowserVaultBridge, chromium_engine_info
+                    sroot=self.config_manager.config.get_storage_path()
+                    info=chromium_engine_info(sroot)
+                    bcfg=self.config_manager.config.app_settings.get('browser',{})
+                    self._json(200,{
+                        **info,
+                        'auto_save_logins':bcfg.get('auto_save_logins',True),
+                        'block_ads_and_trackers':bcfg.get('block_ads_and_trackers',True),
+                        'saved_vault_sites':BrowserVaultBridge(vault_dir=sroot/'vault').list_saved_sites(),
+                        'bookmarks':BrowserHistoryStore(sroot/'browser').list_bookmarks(),
+                        'recent_visits':BrowserHistoryStore(sroot/'browser').recent_visits(20),
+                    });return
+                if path=='/api/workflows':
+                    from dock_twoo.workflows import WORKFLOW_STEP_CATALOG, WORKFLOW_TEMPLATES, WorkflowStore
+                    sroot=self.config_manager.config.get_storage_path()
+                    wf_store=WorkflowStore(sroot/'workflows')
+                    wf_id=query.get('workflow_id',[''])[0]
+                    self._json(200,{
+                        'catalog':WORKFLOW_STEP_CATALOG,
+                        'templates':WORKFLOW_TEMPLATES,
+                        'workflows':wf_store.list(),
+                        'runs':wf_store.list_runs(workflow_id=wf_id,limit=25),
+                    });return
                 if path=='/api/summary':
                     from dock_twoo.summary import SummaryService
                     rep=SummaryService(self.config_manager.config.get_storage_path()).generate(
@@ -263,6 +288,8 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
                 "scheduler": storage_root / "scheduler",
                 "meetings": cfg.get_meetings_dir(),
                 "tracer": cfg.get_tracer_dir(),
+                "browser": storage_root / "browser",
+                "workflows": storage_root / "workflows",
             }
             folder_info = {}
             total_files = 0
@@ -400,14 +427,122 @@ class ConsoleRequestHandler(BaseHTTPRequestHandler):
         if path in ('/api/brain/settings', '/api/brain/profile', '/api/brain/key', '/api/brain/activate-profile', '/api/brain/profile/delete', '/api/brain/profiles') and not self._local_control(write=True):
             self._json(403, {'success': False, 'error': 'Use the local application controls.'})
             return
-        if path in ('/api/brain/model','/api/brain/model/test','/api/brain/stop','/api/tasks','/api/keep-awake','/api/brain/profiles','/api/brain/profile','/api/brain/activate-profile','/api/brain/profile/delete','/api/brain/character-profile','/api/brain/memory/forget','/api/brain/awake','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation'):
+        if path in ('/api/brain/model','/api/brain/model/test','/api/brain/stop','/api/tasks','/api/keep-awake','/api/brain/profiles','/api/brain/profile','/api/brain/activate-profile','/api/brain/profile/delete','/api/brain/character-profile','/api/brain/memory/forget','/api/brain/awake','/api/tracer','/api/meetings','/api/meetings/connectors','/api/voice/translation','/api/browser/open','/api/browser/login','/api/browser/action','/api/browser/vault','/api/browser/research','/api/workflows','/api/workflows/run','/api/workflows/toggle','/api/workflows/delete'):
             if not self._local_control(write=True):
                 self._json(403,{'success':False,'error':'Use the local application controls.'});return
             try:
                 length=int(self.headers.get('Content-Length',0))
-                if length>32000:raise ValueError('Request is too large.')
+                if length>64000:raise ValueError('Request is too large.')
                 body=json.loads(self.rfile.read(length) or b'{}')
                 if not isinstance(body,dict):raise ValueError('Supply a JSON object.')
+                sroot=self.config_manager.config.get_storage_path()
+                if path=='/api/browser/open':
+                    from dock_twoo.browser import get_browser_manager
+                    mgr=get_browser_manager(sroot)
+                    if body.get('show_window') and not body.get('extract'):
+                        res=mgr.show_browser_window(url=body.get('url','https://www.google.com'),tab_id=body.get('tab_id','user-1'))
+                    else:
+                        res=mgr.open_url(
+                            body['url'],
+                            tab_id=body.get('tab_id','agent'),
+                            auto_login_vault=bool(body.get('auto_login_vault',True)),
+                            prompt_login_if_needed=bool(body.get('prompt_login_if_needed',False)),
+                            show_window=bool(body.get('show_window',False)),
+                            actor='console',
+                        )
+                    self._json(200,{'success':True,'result':res});return
+                if path=='/api/browser/login':
+                    from dock_twoo.browser import get_browser_manager
+                    mgr=get_browser_manager(sroot)
+                    res=mgr.login_with_vault(
+                        body.get('url',''),
+                        tab_id=body.get('tab_id','agent'),
+                        vault_item_id=body.get('vault_item_id',''),
+                        prompt_if_missing=bool(body.get('prompt_if_missing',True)),
+                    )
+                    self._json(200,{'success':True,'result':res});return
+                if path=='/api/browser/action':
+                    from dock_twoo.browser import get_browser_manager
+                    mgr=get_browser_manager(sroot)
+                    res=mgr.act(
+                        body['action'],
+                        tab_id=body.get('tab_id','agent'),
+                        target=body.get('target',''),
+                        value=body.get('value',''),
+                        submit=bool(body.get('submit',False)),
+                        pixels=int(body.get('pixels',600)),
+                    )
+                    self._json(200,{'success':True,'result':res});return
+                if path=='/api/browser/vault':
+                    from dock_twoo.browser import BrowserVaultBridge
+                    vb=BrowserVaultBridge(vault_dir=sroot/'vault')
+                    if body.get('action')=='set_auto_login':
+                        res=vb.set_auto_login(body['id'],bool(body['enabled']))
+                    else:
+                        res=vb.save_site_credential(
+                            body['url'],
+                            body.get('username',''),
+                            body['password'],
+                            title=body.get('title',''),
+                            auto_login=bool(body.get('auto_login',True)),
+                        )
+                    self._json(200,{'success':True,'credential':res});return
+                if path=='/api/browser/research':
+                    from dock_twoo.deep_research import DeepResearchEngine
+                    from dock_twoo.brain.manager import BrainManager
+                    engine=DeepResearchEngine(
+                        sroot,
+                        profile_manager=_get_safe_profile_mgr(),
+                        brain_manager=BrainManager._instance,
+                    )
+                    res=engine.research(
+                        body['topic'],
+                        max_sources=int(body.get('max_sources',4)),
+                        seed_urls=body.get('seed_urls'),
+                        search_url_template=body.get('search_url_template'),
+                        synthesis_mode=body.get('synthesis_mode','agent'),
+                        save_to_notes=bool(body.get('save_to_notes',True)),
+                    )
+                    self._json(200,{'success':True,'research':res});return
+                if path=='/api/workflows':
+                    from dock_twoo.workflows import WorkflowStore
+                    wf_store=WorkflowStore(sroot/'workflows')
+                    saved=wf_store.save(
+                        workflow_id=body.get('workflow_id',''),
+                        name=body['name'],
+                        description=body.get('description',''),
+                        trigger_type=body.get('trigger_type','manual'),
+                        schedule_when=body.get('schedule_when',''),
+                        repeat=body.get('repeat','once'),
+                        interval_minutes=int(body.get('interval_minutes',60)),
+                        timezone=body.get('timezone'),
+                        enabled=bool(body.get('enabled',True)),
+                        character_id=body.get('character_id','default'),
+                        authored_by='user_local',
+                        steps=body['steps'],
+                    )
+                    from dock_twoo.brain.manager import BrainManager
+                    if BrainManager._instance:BrainManager._instance.app_data_changed.emit('scheduler')
+                    self._json(200,{'success':True,'workflow':saved});return
+                if path=='/api/workflows/run':
+                    from dock_twoo.workflows import WorkflowEngine
+                    from dock_twoo.brain.manager import BrainManager
+                    engine=WorkflowEngine(sroot,brain_manager=BrainManager._instance)
+                    try:
+                        run_res=engine.run_workflow(body['workflow_id'],trigger_source='manual_designer')
+                    finally:
+                        engine.close()
+                    self._json(200,{'success':True,'run':run_res});return
+                if path=='/api/workflows/toggle':
+                    from dock_twoo.workflows import WorkflowStore
+                    wf_store=WorkflowStore(sroot/'workflows')
+                    updated=wf_store.set_enabled(body['workflow_id'],bool(body['enabled']))
+                    self._json(200,{'success':True,'workflow':updated});return
+                if path=='/api/workflows/delete':
+                    from dock_twoo.workflows import WorkflowStore
+                    wf_store=WorkflowStore(sroot/'workflows')
+                    deleted=wf_store.delete(body['workflow_id'])
+                    self._json(200,{'success':True,**deleted});return
                 if path=='/api/tracer':
                     from dock_twoo.tracer import get_system_tracer
                     tracer=get_system_tracer(self.config_manager)

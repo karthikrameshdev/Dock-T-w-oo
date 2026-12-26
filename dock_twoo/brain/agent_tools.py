@@ -60,7 +60,7 @@ TOOLS=[
  tool('delete_note','Soft-delete a note by id. Retained in trash with 30-day recovery.',{'id':S},['id']),
  tool('restore_note','Restore a soft-deleted note by id.',{'id':S},['id']),
  tool('keep_awake','Enable or disable prevention of idle display/system sleep. Manual locks remain possible.',{'enabled':{'type':'boolean'}},['enabled']),
- tool('open_dock_app','Open Dock Notes, Tasks, Summary, System Tracer (tracer), Meetings, Scheduler, Vault, Dashboard, Live Trail (activity), or its Settings/Control console.',{'app':{'type':'string','enum':['notes','tasks','summary','tracer','meetings','scheduler','vault','settings','brain','dashboard','activity']}},['app']),
+ tool('open_dock_app','Open Dock Notes, Tasks, Summary, System Tracer (tracer), Browser (browser), Meetings, Scheduler, Vault, Dashboard, Live Trail (activity), or its Settings/Control console.',{'app':{'type':'string','enum':['notes','tasks','summary','tracer','browser','meetings','scheduler','vault','settings','brain','dashboard','activity']}},['app']),
  tool('get_active_context','Inspect the user’s currently active external foreground application, window title, and document path or URL to resolve deictic references like "this".'),
  tool('prepare_work_item','Proactively plan work across Tasks, Notes, and Scheduler: resolves deictic "this" against active window context, gathers related local notes/tasks/meetings/Vault entry titles ("get me that") into a linked Prep Brief Note, creates the dated task, and schedules a reminder.',{'topic':S,'target_date':S,'reminder_when':S,'gather_query':S},['topic']),
  tool('get_work_summary','Generate a unified cross-workspace work summary aggregating Tasks, Notes, Scheduler reminders, Meetings, Active-Window System Tracer usage, and Assistant logs. Also opens the Summary drawer.',{'period':{'type':'string','enum':['today','yesterday','last_week','this_week','7d','month','custom']},'start':S,'end':S,'query':S}),
@@ -71,6 +71,14 @@ TOOLS=[
  tool('join_meeting','Launch and join a scheduled meeting by id, or the next upcoming meeting if id is omitted.',{'id':S}),
  tool('translate_speech','Translate text or speech in real time across languages with multi-voice support.',{'text':S,'target_lang':S,'source_lang':S},['text','target_lang']),
  tool('set_live_translation','Enable or disable continuous real-time multi-voice translation mode.',{'enabled':{'type':'boolean'},'target_lang':S,'source_lang':S,'multi_voice':{'type':'boolean'}},['enabled']),
+ tool('browser_open','Open a URL or platform (e.g. VPN portal, Medium, YouTube, internal dashboard) in Dock T(w)oo’s baked-in Open-Source Chromium browser. Automatically reuses persistent logged-in cookies and saved Vault credentials (without ever exposing secrets). Set prompt_login_if_needed=true to open the visible window for first-time user login.',{'url':S,'tab_id':S,'auto_login_vault':{'type':'boolean'},'prompt_login_if_needed':{'type':'boolean'},'show_window':{'type':'boolean'}},['url']),
+ tool('browser_act','Interact autonomously with the page inside In-App Chromium: click a button/link (by element id, label, or CSS selector), fill an input, submit a form, scroll, navigate back/forward/reload, or extract clean reader text.',{'action':{'type':'string','enum':['click','fill','submit','scroll','back','forward','reload','extract']},'target':S,'value':S,'submit':{'type':'boolean'},'pixels':I,'tab_id':S},['action']),
+ tool('browser_login_vault','Sign in to a URL or active tab in In-App Chromium using encrypted Vault credentials for that domain, or prompt the user once in the visible Chromium window if no credential is saved yet.',{'url':S,'tab_id':S,'prompt_if_missing':{'type':'boolean'}}),
+ tool('deep_research','Execute 7-step autonomous Deep Research using In-App Chromium: search Google, collect organic leads, open & read top websites (reusing logged-in sessions), aggregate evidence, and synthesize a cited report via agent, local synthesizer, or enhanced_reading.',{'topic':S,'max_sources':I,'synthesis_mode':{'type':'string','enum':['agent','local','enhanced_reading']},'save_to_notes':{'type':'boolean'},'seed_urls':{'type':'array','items':S,'minItems':1,'maxItems':8}},['topic']),
+ tool('create_scheduled_workflow','Create a step-by-step automated workflow in the Advanced Workflow Scheduler (e.g. Morning VPN Auto-Connect, daily Medium/YouTube digest, scheduled Deep Research, guarded run_command, or Work Summary).',{'name':S,'description':S,'trigger_type':{'type':'string','enum':['schedule','manual']},'schedule_when':S,'repeat':{'type':'string','enum':['once','daily','weekdays','weekly','monthly','interval']},'interval_minutes':I,'timezone':S,'steps':{'type':'array','minItems':1,'maxItems':25,'items':{'type':'object'}}},['name','steps']),
+ tool('list_workflows','List saved manual and scheduled workflows in the Advanced Workflow Scheduler along with recent execution runs.'),
+ tool('run_workflow','Execute a saved workflow by workflow_id or workflow name and return step-by-step results.',{'workflow_id':S,'name':S}),
+ tool('open_workflow_designer','Open the Visual Workflow Designer web interface directly inside the In-App Chromium browser window.'),
  tool('finish','Finish the task with the spoken answer and an appropriate reaction. Only claim actions confirmed by tool results.',
       {'text':S,'emotion':{'type':'string','enum':['neutral','happy','excited','curious','concerned','calm']},
        'gesture':{'type':'string','enum':['none','nod','wave','handshake','celebrate','whistle','think','read']},
@@ -386,11 +394,113 @@ class LocalTools:
             )
             if self.manager:self.manager.app_data_changed.emit('meetings')
             return res
+        if name=='browser_open':
+            from dock_twoo.browser import get_browser_manager
+            root=self.manager.store.data_dir.parent if self.manager else None
+            mgr=get_browser_manager(root)
+            res=mgr.open_url(
+                args['url'],
+                tab_id=args.get('tab_id','agent'),
+                auto_login_vault=args.get('auto_login_vault',True),
+                prompt_login_if_needed=args.get('prompt_login_if_needed',True),
+                show_window=args.get('show_window',False),
+                actor='agent',
+            )
+            if self.manager:self.manager.app_data_changed.emit('browser')
+            return res
+        if name=='browser_act':
+            from dock_twoo.browser import get_browser_manager
+            root=self.manager.store.data_dir.parent if self.manager else None
+            mgr=get_browser_manager(root)
+            return mgr.act(
+                args['action'],
+                tab_id=args.get('tab_id','agent'),
+                target=args.get('target',''),
+                value=args.get('value',''),
+                submit=args.get('submit',False),
+                pixels=args.get('pixels',600),
+            )
+        if name=='browser_login_vault':
+            from dock_twoo.browser import get_browser_manager
+            root=self.manager.store.data_dir.parent if self.manager else None
+            mgr=get_browser_manager(root)
+            return mgr.login_with_vault(
+                args.get('url',''),
+                tab_id=args.get('tab_id','agent'),
+                prompt_if_missing=args.get('prompt_if_missing',True),
+            )
+        if name=='deep_research':
+            from dock_twoo.deep_research import DeepResearchEngine
+            root=self.manager.store.data_dir.parent if self.manager else None
+            base=getattr(self.manager,'base',self.manager)
+            pm=getattr(base,'profile_mgr',None)
+            engine=DeepResearchEngine(root,profile_manager=pm,brain_manager=base)
+            res=engine.research(
+                args['topic'],
+                max_sources=args.get('max_sources',4),
+                seed_urls=args.get('seed_urls'),
+                synthesis_mode=args.get('synthesis_mode','agent'),
+                save_to_notes=args.get('save_to_notes',True),
+                cancel=cancel,
+            )
+            return {
+                'topic':res['topic'],
+                'source_count':res['source_count'],
+                'sources':res['sources'],
+                'executive_summary':res['executive_summary'],
+                'spoken_summary':res['spoken_summary'],
+                'markdown':res['markdown'][:14000],
+                'note':res.get('note'),
+                'trace':res['trace'],
+            }
+        if name in ('create_scheduled_workflow','list_workflows','run_workflow','open_workflow_designer'):
+            from dock_twoo.workflows import WorkflowEngine,WorkflowStore
+            root=self.manager.store.data_dir.parent if self.manager else None
+            wf_store=WorkflowStore(root/'workflows' if root else None)
+            if name=='open_workflow_designer':
+                from dock_twoo.config import ConfigManager
+                from dock_twoo.browser import get_browser_manager
+                cfg=ConfigManager().config
+                wf_url=f'http://127.0.0.1:{cfg.server_port}/workflows.html'
+                shown=get_browser_manager(root).show_browser_window(url=wf_url,tab_id='workflow-designer')
+                return {'opened_workflow_designer':wf_url,**shown}
+            if name=='list_workflows':
+                return {'workflows':wf_store.list(),'recent_runs':wf_store.list_runs(limit=10)}
+            if name=='create_scheduled_workflow':
+                identity=getattr(self.manager,'identity',None) or 'default'
+                saved=wf_store.save(
+                    name=args['name'],
+                    description=args.get('description',''),
+                    trigger_type=args.get('trigger_type','schedule'),
+                    schedule_when=args.get('schedule_when',''),
+                    repeat=args.get('repeat','weekdays'),
+                    interval_minutes=args.get('interval_minutes',60),
+                    timezone=args.get('timezone'),
+                    character_id=identity,
+                    authored_by='agent',
+                    steps=args['steps'],
+                )
+                if self.manager:self.manager.app_data_changed.emit('scheduler')
+                return saved
+            target_id=args.get('workflow_id','').strip()
+            if not target_id and args.get('name'):
+                q=args['name'].strip().lower()
+                found=next((w for w in wf_store.list() if w['name'].lower()==q or q in w['name'].lower()),None)
+                if found:target_id=found['id']
+            if not target_id:raise ValueError('Supply workflow_id or a matching workflow name.')
+            base=getattr(self.manager,'base',self.manager)
+            engine=WorkflowEngine(root,store=wf_store,brain_manager=base)
+            try:
+                return engine.run_workflow(target_id,trigger_source='agent',cancel=cancel)
+            finally:
+                engine.close()
         if name=='open_app':
             target=args['name'].lower().strip()
-            aliases={'live trail':'activity','system tracer':'tracer','app tracer':'tracer','meeting':'meetings','meeting management':'meetings','work summary':'summary'}
+            aliases={'live trail':'activity','system tracer':'tracer','app tracer':'tracer','meeting':'meetings','meeting management':'meetings','work summary':'summary','chromium':'browser','in-app browser':'browser','inbuilt browser':'browser','agent browser':'browser'}
             target=aliases.get(target,target)
-            if target in ('settings','control','dock settings','brain settings','notes','tasks','summary','tracer','meetings','scheduler','vault','dashboard','activity'):
+            if target in ('workflow designer','workflows'):
+                return self.execute('open_workflow_designer',{},cancel)
+            if target in ('settings','control','dock settings','brain settings','notes','tasks','summary','tracer','browser','meetings','scheduler','vault','dashboard','activity'):
                 return self.execute('open_dock_app',{'app':'settings' if target in ('settings','control','dock settings','brain settings') else target},cancel)
             if target in ('mac settings','macos settings','system settings'):args={**args,'name':'System Settings'}
             if target=='windows settings':

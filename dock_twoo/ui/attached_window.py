@@ -18,6 +18,7 @@ from dock_twoo.os_integration.screen_manager import ScreenManager
 from dock_twoo.ui.apps import (
     BaseAttachedApp,
     BrainAppWidget,
+    BrowserAppWidget,
     MeetingsAppWidget,
     NotesAppWidget,
     SummaryAppWidget,
@@ -77,6 +78,7 @@ class AttachedWindow(QWidget):
             "tasks": TasksAppWidget,
             "summary": SummaryAppWidget,
             "tracer": SystemTracerAppWidget,
+            "browser": BrowserAppWidget,
             "meetings": MeetingsAppWidget,
             "scheduler": SchedulerAppWidget,
             "dashboard": DashboardAppWidget,

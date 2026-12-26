@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dock T(w)oo — Visual Workflow Designer & Advanced Scheduler</title>
+  <link rel="icon" type="image/svg+xml" href="/icons/logo.svg" />
+  <link rel="stylesheet" href="/workflows.css" />
+</head>
+<body>
+  <header class="wf-topbar">
+    <div class="wf-brand">
+      <img src="/icons/logo.svg" width="24" height="24" alt="Dock T(w)oo" />
+      <div>
+        <h1>Visual Workflow Designer &amp; Advanced Scheduler</h1>
+        <span id="chromiumBadge">In-App Open-Source Chromium · Encrypted Vault Auto-Login · Multi-Step Pipelines</span>
+      </div>
+    </div>
+    <div class="wf-top-actions">
+      <button type="button" class="btn" id="openBrowserBtn">🌐 Open In-App Chromium</button>
+      <a href="/" class="btn" style="text-decoration:none;">⚙ Back to Settings</a>
+      <button type="button" class="btn btn-primary" id="newWorkflowBtn">+ New Workflow</button>
+    </div>
+  </header>
+
+  <main class="wf-grid">
+    <!-- Left Rail: Saved Workflows & 1-Click Templates -->
+    <aside class="wf-rail">
+      <h2 class="section-heading">Saved Workflows</h2>
+      <div id="workflowsList"></div>
+
+      <h2 class="section-heading" style="margin-top:20px;">1-Click Starter Templates</h2>
+      <div id="templatesList"></div>
+
+      <h2 class="section-heading" style="margin-top:20px;">Vault Auto-Login Sites</h2>
+      <div id="vaultSitesBox" style="font-size:12px;color:var(--text-muted);"></div>
+    </aside>
+
+    <!-- Center Canvas: Schedule & Step-by-Step Pipeline Designer -->
+    <section class="wf-canvas">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+          <h2 class="section-heading" style="margin:0;">Workflow Configuration &amp; Schedule</h2>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-emerald" id="runNowBtn">▶ Run Workflow Now</button>
+            <button type="button" class="btn btn-primary" id="saveWorkflowBtn">💾 Save Workflow</button>
+            <button type="button" class="btn btn-danger" id="deleteWorkflowBtn">Delete</button>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="wfName">Workflow Name</label>
+            <input type="text" id="wfName" placeholder="e.g. Morning VPN Auto-Connect" />
+          </div>
+          <div class="field">
+            <label for="wfTrigger">Trigger Mode</label>
+            <select id="wfTrigger">
+              <option value="schedule">Scheduled (Autonomous)</option>
+              <option value="manual">Manual / On-Demand</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wfEnabled">Status</label>
+            <select id="wfEnabled">
+              <option value="true">Enabled</option>
+              <option value="false">Paused</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:12px;">
+          <label for="wfDesc">Description</label>
+          <input type="text" id="wfDesc" placeholder="What does this automated workflow do on your behalf?" />
+        </div>
+
+        <div class="form-grid" id="scheduleFieldsRow">
+          <div class="field">
+            <label for="wfWhen">Start Date &amp; Time</label>
+            <input type="datetime-local" id="wfWhen" />
+          </div>
+          <div class="field">
+            <label for="wfRepeat">Recurrence</label>
+            <select id="wfRepeat">
+              <option value="weekdays">Weekdays (Mon–Fri)</option>
+              <option value="daily">Every Day</option>
+              <option value="weekly">Every Week</option>
+              <option value="monthly">Every Month</option>
+              <option value="interval">Every N Minutes</option>
+              <option value="once">Once</option>
+            </select>
+          </div>
+          <div class="field" id="intervalFieldBox" style="display:none;">
+            <label for="wfInterval">Interval (Minutes)</label>
+            <input type="number" id="wfInterval" min="1" max="10080" value="60" />
+          </div>
+          <div class="field">
+            <label for="wfTimezone">Time Zone (IANA)</label>
+            <input type="text" id="wfTimezone" placeholder="Asia/Kolkata or UTC" />
+          </div>
+        </div>
+
+        <div style="font-size:11.5px;color:var(--text-muted);">
+          Available step variables:
+          <span class="var-pill">{{prev.text}}</span>
+          <span class="var-pill">{{prev.url}}</span>
+          <span class="var-pill">{{prev.title}}</span>
+          <span class="var-pill">{{date}}</span>
+          <span class="var-pill">{{workflow.name}}</span>
+        </div>
+      </div>
+
+      <!-- Add Step Palette -->
+      <div class="card">
+        <h2 class="section-heading">Add Pipeline Step</h2>
+        <div class="step-palette" id="stepPalette"></div>
+      </div>
+
+      <!-- Ordered Step Cards -->
+      <h2 class="section-heading">Step-by-Step Execution Pipeline</h2>
+      <div id="stepsContainer"></div>
+      <div id="statusToast" style="font-size:12.5px;color:#93c5fd;margin-top:8px;"></div>
+    </section>
+
+    <!-- Right Inspector: Live Step Output & Run History -->
+    <aside class="wf-inspector">
+      <h2 class="section-heading">Live Run Inspector &amp; History</h2>
+      <div id="runsContainer"></div>
+    </aside>
+  </main>
+
+  <script src="/workflows.js"></script>
+</body>
+</html>

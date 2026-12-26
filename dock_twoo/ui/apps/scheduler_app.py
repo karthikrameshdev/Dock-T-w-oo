@@ -106,6 +106,9 @@ class SchedulerAppWidget(BaseAttachedApp):
         self.search.setMinimumHeight(40)
         self.search.setClearButtonEnabled(True)
         row.addWidget(self.search, 1)
+        self.workflow_designer_btn = self.button('⚡ Workflows', self.open_workflow_designer)
+        self.workflow_designer_btn.setToolTip('Open Visual Workflow Designer & Automated Pipelines')
+        row.addWidget(self.workflow_designer_btn)
         self.add = self.button('+ Reminder', self.new_reminder, 'primary')
         row.addWidget(self.add)
         layout.addLayout(row)
@@ -240,6 +243,15 @@ class SchedulerAppWidget(BaseAttachedApp):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def refresh(self, *_):
+        try:
+            from dock_twoo.workflows import WorkflowStore
+            wfs = WorkflowStore(self.config.get_storage_path() / 'workflows').list()
+            active_wfs = sum(1 for w in wfs if w.get('enabled') and w.get('trigger_type') == 'schedule')
+            self.workflow_designer_btn.setToolTip(
+                f'Visual Workflow Designer · {len(wfs)} saved ({active_wfs} scheduled)'
+            )
+        except Exception:
+            pass
         query = self.search.text().casefold().strip()
         scope = self.filter.currentData()
         rows = [row for row in self.store.list() if query in row['title'].casefold()
@@ -330,6 +342,15 @@ class SchedulerAppWidget(BaseAttachedApp):
         if row:
             self.store.delete(row['id'])
             self.refresh()
+
+    def open_workflow_designer(self):
+        wf_url = f'http://127.0.0.1:{self.config.server_port}/workflows.html'
+        try:
+            from dock_twoo.browser import get_browser_manager
+            get_browser_manager(self.config.get_storage_path()).show_browser_window(url=wf_url, tab_id='workflow-designer')
+        except Exception:
+            import webbrowser
+            webbrowser.open(wf_url)
 
     def update_config(self, config):
         super().update_config(config)

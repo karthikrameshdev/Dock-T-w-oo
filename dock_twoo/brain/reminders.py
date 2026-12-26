@@ -3,12 +3,14 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QObject, QTimer
 from dock_twoo.scheduler import ScheduleStore
+from dock_twoo.workflows import WorkflowEngine
 
 
 class ReminderService(QObject):
     def __init__(self, manager, *, enabled=True):
         super().__init__(manager); self.manager=manager
         self.store=ScheduleStore(manager.store.data_dir.parent/'scheduler')
+        self.workflow_engine=WorkflowEngine(manager.store.data_dir.parent,brain_manager=manager)
         self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='reminders')
         self.pending=None;self.closed=False;self.speech_queue=deque();self.toast=None
         self.timer=QTimer(self);self.timer.setInterval(500);self.timer.timeout.connect(self.tick)
@@ -23,6 +25,8 @@ class ReminderService(QObject):
             self.pending=None
             if alerts:self.deliver(alerts)
         if self.pending is None:self.pending=self.pool.submit(self.store.poll)
+        try:self.workflow_engine.tick_scheduled()
+        except Exception as exc:self.manager.status_changed.emit('Workflow scheduler: '+str(exc))
         self._speak_next()
 
     def deliver(self, alerts):
@@ -52,5 +56,6 @@ class ReminderService(QObject):
 
     def close(self):
         self.closed=True;self.timer.stop();self.speech_queue.clear()
+        self.workflow_engine.close()
         self.pool.shutdown(wait=True,cancel_futures=True)
         if self.toast:self.toast.close()

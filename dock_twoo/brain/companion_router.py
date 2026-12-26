@@ -200,8 +200,8 @@ def try_companion_fast_path(
     # interpret the utterance immediately with multi-voice speaker attribution!
     is_control_query = bool(
         re.search(
-            r'\b(summary|summarize|system\s+tracer|active\s+apps|open\s+(?:notes|tasks|meetings|scheduler|vault|summary|tracer)|'
-            r'schedule\s+(?:a\s+)?meeting|join\s+(?:my\s+)?meeting|tomorrow\s+i\s+(?:have|need)\s+to\s+work)\b',
+            r'\b(summary|summarize|system\s+tracer|active\s+apps|open\s+(?:notes|tasks|meetings|scheduler|vault|summary|tracer|browser|chromium|workflow)|'
+            r'deep\s+research|workflow\s+designer|schedule\s+(?:a\s+)?(?:meeting|vpn|workflow)|join\s+(?:my\s+)?meeting|tomorrow\s+i\s+(?:have|need)\s+to\s+work)\b',
             low,
         )
     )
@@ -216,20 +216,33 @@ def try_companion_fast_path(
             reply.tts_lang = SUPPORTED_LANGUAGES.get(last_entry.get('target_lang', 'en'), {}).get('kokoro_lang', 'en-us')
             return reply
 
-    # 2. Direct Dock Drawer Open Commands
+    # 2. Direct Dock Drawer & In-App Chromium / Workflow Designer Open Commands
+    if re.fullmatch(r'(?:please\s+)?(?:open|show|launch)\s+(?:the\s+|my\s+)?workflow\s+designer', low):
+        from dock_twoo.config import ConfigManager
+        from dock_twoo.browser import get_browser_manager
+        cfg = ConfigManager().config
+        wf_url = f'http://127.0.0.1:{cfg.server_port}/workflows.html'
+        get_browser_manager(root).show_browser_window(url=wf_url, tab_id='workflow-designer')
+        _emit_ui(manager, open_app='scheduler')
+        return AgentReply('Opening the Visual Workflow Designer in In-App Chromium.', emotion='happy', gesture='nod')
+
     open_dock = re.fullmatch(
         r'(?:please\s+)?(?:open|show|launch)\s+(?:my\s+|the\s+)?'
-        r'(summary|work\s+summary|system\s+tracer|tracer|app\s+tracer|meetings?|meeting\s+management|tasks?|notes?|scheduler|reminders?|vault|dashboard|live\s+trail)',
+        r'(summary|work\s+summary|system\s+tracer|tracer|app\s+tracer|browser|chromium|in[-\s]?app\s+browser|inbuilt\s+browser|meetings?|meeting\s+management|tasks?|notes?|scheduler|reminders?|vault|dashboard|live\s+trail)',
         low,
     )
     if open_dock:
-        target_word = open_dock.group(1)
+        target_word = re.sub(r'[-\s]+', ' ', open_dock.group(1)).strip()
         mapping = {
             'summary': ('summary', 'Summary'),
             'work summary': ('summary', 'Summary'),
             'system tracer': ('tracer', 'System Tracer'),
             'tracer': ('tracer', 'System Tracer'),
             'app tracer': ('tracer', 'System Tracer'),
+            'browser': ('browser', 'Chromium Browser'),
+            'chromium': ('browser', 'Chromium Browser'),
+            'in app browser': ('browser', 'Chromium Browser'),
+            'inbuilt browser': ('browser', 'Chromium Browser'),
             'meeting': ('meetings', 'Meetings'),
             'meetings': ('meetings', 'Meetings'),
             'meeting management': ('meetings', 'Meetings'),
@@ -476,5 +489,86 @@ def try_companion_fast_path(
             emotion='happy',
             gesture='nod',
         )
+
+    # 8. In-App Chromium Deep Research ("Deep research quantum computer", "Do deep research on quantum computing")
+    research_match = re.match(
+        r'^(?:please\s+)?(?:do\s+|run\s+|start\s+)?deep\s+research\s+(?:on\s+|about\s+|for\s+)?(.+)$',
+        text.strip(' .!?'),
+        re.I,
+    )
+    if research_match:
+        from dock_twoo.deep_research import DeepResearchEngine
+        topic = research_match.group(1).strip(' "\'.!?')
+        if topic:
+            engine = DeepResearchEngine(root, profile_manager=profile_mgr, brain_manager=base_mgr)
+            res = engine.research(topic, max_sources=4, synthesis_mode='agent', save_to_notes=True)
+            _emit_ui(manager, open_app='notes', changed=('notes', 'browser', 'summary'))
+            return AgentReply(res['spoken_summary'], emotion='curious', gesture='nod')
+
+    # 9. Schedule Automated VPN / Browser Login Workflow ("Schedule VPN connection every morning at 8:30 am for https://vpn.corp.com")
+    vpn_sched = re.match(
+        r'^(?:please\s+)?schedule\s+(?:my\s+|a\s+)?vpn(?:\s+connection)?\s+(.+)$',
+        text.strip(' .!?'),
+        re.I,
+    )
+    if vpn_sched:
+        from dock_twoo.workflows import WorkflowStore
+        clause = vpn_sched.group(1)
+        url_m = re.search(r'(https?://[^\s,]+)', clause, re.I)
+        vpn_url = url_m.group(1) if url_m else 'https://vpn.example.com'
+        hhmm = _parse_spoken_time(clause) or '08:30'
+        repeat = 'weekdays' if 'weekday' in clause.lower() else ('daily' if any(w in clause.lower() for w in ('every morning', 'every day', 'daily')) else 'weekdays')
+        tomorrow_iso = (datetime.now().astimezone().date() + timedelta(days=1)).isoformat()
+        wf_store = WorkflowStore(root / 'workflows' if root else None)
+        wf = wf_store.save(
+            name='Morning VPN Auto-Connect',
+            description=f'Automatically open {vpn_url} in In-App Chromium and sign in via Vault credentials.',
+            trigger_type='schedule',
+            schedule_when=f'{tomorrow_iso}T{hhmm}',
+            repeat=repeat,
+            character_id=character_id,
+            authored_by='agent',
+            steps=[
+                {
+                    'type': 'browser_open',
+                    'name': 'Open VPN Portal & Auto-Login via Vault',
+                    'config': {
+                        'url': vpn_url,
+                        'auto_login_vault': True,
+                        'prompt_login_if_needed': True,
+                        'show_window': False,
+                    },
+                },
+                {
+                    'type': 'browser_action',
+                    'name': 'Click Connect VPN',
+                    'on_error': 'continue',
+                    'config': {'action': 'click', 'target': 'Connect'},
+                },
+            ],
+        )
+        _emit_ui(manager, open_app='scheduler', changed=('scheduler',))
+        return AgentReply(
+            f"Scheduled '{wf['name']}' ({repeat} at {hhmm}) using In-App Chromium and encrypted Vault auto-login.",
+            emotion='happy',
+            gesture='nod',
+        )
+
+    # 10. Run or List Workflows
+    run_wf_match = re.match(r'^(?:please\s+)?run\s+workflow\s+(.+)$', text.strip(' .!?'), re.I)
+    if run_wf_match:
+        from dock_twoo.workflows import WorkflowEngine, WorkflowStore
+        q = run_wf_match.group(1).strip(' "\'.!?').lower()
+        wf_store = WorkflowStore(root / 'workflows' if root else None)
+        found = next((w for w in wf_store.list() if w['name'].lower() == q or q in w['name'].lower()), None)
+        if not found:
+            return AgentReply(f"I couldn't find a saved workflow matching '{q}'.", emotion='concerned')
+        eng = WorkflowEngine(root, store=wf_store, brain_manager=base_mgr)
+        try:
+            run_res = eng.run_workflow(found['id'], trigger_source='voice_companion')
+        finally:
+            eng.close()
+        _emit_ui(manager, changed=('scheduler', 'notes', 'tasks', 'summary', 'browser'))
+        return AgentReply(run_res['summary'], emotion='happy', gesture='nod')
 
     return None

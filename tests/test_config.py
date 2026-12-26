@@ -15,9 +15,9 @@ def test_default_config_properties():
     assert cfg.dock_height_mode == "fill"
     assert cfg.theme_mode == "system"
     assert cfg.server_port == 28842
-    assert len(cfg.apps) == 14
+    assert len(cfg.apps) == 15
     assert [a.id for a in cfg.apps] == [
-        "scheduler", "meetings", "tasks", "summary", "notes", "vault", "tracer",
+        "scheduler", "meetings", "tasks", "summary", "notes", "vault", "tracer", "browser",
         "div_settings", "keep_awake", "activity", "dashboard", "settings", "div_brain", "brain",
     ]
 
